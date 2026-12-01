@@ -1,0 +1,230 @@
+/** Crisp canvas charts, sized to the device pixel ratio. No chart library. */
+
+type Draw = (ctx: CanvasRenderingContext2D, width: number, height: number) => void;
+
+const draws = new WeakMap<HTMLCanvasElement, Draw>();
+const tracked = new Set<HTMLCanvasElement>();
+let observer: ResizeObserver | null = null;
+
+function ensureObserver(): ResizeObserver {
+  if (!observer) {
+    observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const canvas = entry.target as HTMLCanvasElement;
+        const draw = draws.get(canvas);
+        if (draw) paint(canvas, draw);
+      }
+    });
+  }
+  return observer;
+}
+
+function paint(canvas: HTMLCanvasElement, draw: Draw): void {
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width < 2) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const width = Math.round(rect.width);
+  const height = Math.round(rect.height);
+  if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+  }
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  draw(ctx, width, height);
+}
+
+export function chart(canvas: HTMLCanvasElement, draw: Draw): void {
+  draws.set(canvas, draw);
+  tracked.add(canvas);
+  ensureObserver().observe(canvas);
+  requestAnimationFrame(() => paint(canvas, draw));
+}
+
+/** Drop observations for canvases that a view render is about to replace. */
+export function releaseCharts(): void {
+  if (observer) for (const canvas of tracked) observer.unobserve(canvas);
+  tracked.clear();
+}
+
+const LIME = '#c6f24e';
+const AMBER = '#ffb648';
+const TRACK = '#232a2e';
+const MUTED = '#6f787f';
+const TEXT = '#939ba3';
+const FONT = '10px ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif';
+
+function roundTop(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  const radius = Math.min(r, w / 2, h);
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, [radius, radius, 0, 0]);
+  } else {
+    ctx.moveTo(x, y + h);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+    ctx.lineTo(x + w, y + h);
+    ctx.closePath();
+  }
+  ctx.fill();
+}
+
+export interface EnergyPoint {
+  value: number;
+  logged: boolean;
+}
+
+export function energyChart(canvas: HTMLCanvasElement, points: EnergyPoint[], target: number): void {
+  chart(canvas, (ctx, width, height) => {
+    const top = 20;
+    const bottom = height - 4;
+    const max = Math.max(target * 1.25, ...points.map((p) => p.value), 1);
+    const usable = bottom - top;
+    const tallest = (v: number) => Math.max(1, (v / max) * usable);
+
+    // grid
+    ctx.strokeStyle = 'rgba(255,255,255,0.055)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 2; i++) {
+      const y = Math.round(top + (usable / 2) * i) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
+
+    const n = points.length;
+    const gap = n > 20 ? 2 : n > 10 ? 4 : 7;
+    const barWidth = Math.max(2, (width - gap * (n - 1)) / n);
+
+    points.forEach((point, index) => {
+      const x = index * (barWidth + gap);
+      if (!point.logged) {
+        ctx.fillStyle = TRACK;
+        ctx.globalAlpha = 0.55;
+        roundTop(ctx, x, bottom - 2, barWidth, 2, 1);
+        ctx.globalAlpha = 1;
+        return;
+      }
+      const h = tallest(point.value);
+      ctx.fillStyle = point.value > target * 1.1 ? AMBER : LIME;
+      ctx.globalAlpha = index === n - 1 ? 1 : 0.82;
+      roundTop(ctx, x, bottom - h, barWidth, h, Math.min(3, barWidth / 2));
+      ctx.globalAlpha = 1;
+    });
+
+    // target line
+    const targetY = Math.round(bottom - tallest(target)) + 0.5;
+    ctx.strokeStyle = 'rgba(244,246,248,0.5)';
+    ctx.setLineDash([3, 4]);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, targetY);
+    ctx.lineTo(width, targetY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.font = FONT;
+    ctx.fillStyle = TEXT;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(`${Math.round(target)} target`, width, targetY - 4);
+  });
+}
+
+export interface WeightPoint {
+  x: number;
+  y: number;
+}
+
+export function weightChart(canvas: HTMLCanvasElement, points: WeightPoint[]): void {
+  chart(canvas, (ctx, width, height) => {
+    if (!points.length) return;
+    const top = 14;
+    const bottom = height - 14;
+    const usable = bottom - top;
+    const values = points.map((p) => p.y);
+    let min = Math.min(...values);
+    let max = Math.max(...values);
+    if (max - min < 0.6) {
+      min -= 0.4;
+      max += 0.4;
+    }
+    const pad = (max - min) * 0.18;
+    min -= pad;
+    max += pad;
+    const innerW = width - 2;
+    const px = (x: number) => 1 + (points.length === 1 ? innerW / 2 : x * innerW);
+    const py = (v: number) => bottom - ((v - min) / (max - min)) * usable;
+
+    // grid
+    ctx.strokeStyle = 'rgba(255,255,255,0.055)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 2; i++) {
+      const y = Math.round(top + (usable / 2) * i) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
+
+    const lastX = px(points[points.length - 1].x);
+    const lastY = py(points[points.length - 1].y);
+
+    // area
+    const gradient = ctx.createLinearGradient(0, top, 0, bottom);
+    gradient.addColorStop(0, 'rgba(198,242,78,0.22)');
+    gradient.addColorStop(1, 'rgba(198,242,78,0)');
+    ctx.beginPath();
+    ctx.moveTo(px(points[0].x), bottom);
+    for (const point of points) ctx.lineTo(px(point.x), py(point.y));
+    ctx.lineTo(lastX, bottom);
+    ctx.closePath();
+    ctx.fillStyle = gradient;
+    ctx.fill();
+
+    // line
+    ctx.beginPath();
+    points.forEach((point, index) => {
+      const x = px(point.x);
+      const y = py(point.y);
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = LIME;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    // dots
+    if (points.length <= 40) {
+      ctx.fillStyle = LIME;
+      for (const point of points) {
+        ctx.beginPath();
+        ctx.arc(px(point.x), py(point.y), 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    ctx.beginPath();
+    ctx.arc(lastX, lastY, 3.6, 0, Math.PI * 2);
+    ctx.fillStyle = '#0b0d0f';
+    ctx.fill();
+    ctx.strokeStyle = LIME;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = MUTED;
+    ctx.font = FONT;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(max.toFixed(1), 0, 0);
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(min.toFixed(1), 0, height);
+  });
+}
