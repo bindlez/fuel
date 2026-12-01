@@ -320,8 +320,8 @@ describe('food search', () => {
 });
 
 describe('logged entry snapshots', () => {
-  // The seeded recipe is chicken breast (120 kcal / 100 g, two servings), so
-  // its 50 g serving is exactly this logged snapshot.
+  // The seeded recipe is banana (89 kcal / 100 g, two servings), so its 50 g
+  // serving is exactly this logged snapshot — carbs and fibre included.
   const entry = {
     id: 'snap-entry',
     date: '2026-12-01',
@@ -329,11 +329,11 @@ describe('logged entry snapshots', () => {
     name: 'Old recipe bowl',
     foodId: 'recipe-snap',
     grams: 50,
-    kcal: 60,
-    p: 11.3,
-    c: 0,
-    f: 1.3,
-    fiber: 0,
+    kcal: 45,
+    p: 0.6,
+    c: 11.4,
+    f: 0.2,
+    fiber: 1.3,
     at: 1,
   };
 
@@ -347,7 +347,7 @@ describe('logged entry snapshots', () => {
           id: 'recipe-snap',
           name: 'Old bowl',
           servings: 2,
-          ingredients: [{ foodId: 'chicken-breast-raw', grams: 100 }],
+          ingredients: [{ foodId: 'banana', grams: 100 }],
           createdAt: 0,
         },
       ],
@@ -355,13 +355,13 @@ describe('logged entry snapshots', () => {
     const changed = updateRecipe('recipe-snap', {
       name: 'New bowl',
       servings: 2,
-      ingredients: [{ foodId: 'banana', grams: 100 }],
+      ingredients: [{ foodId: 'chicken-breast-raw', grams: 100 }],
     });
     expect(changed).not.toBeNull();
     // Prove the premise: the stored recipe really is the new one now.
     const stored = getState().recipes.find((item) => item.id === 'recipe-snap')!;
     expect(stored.name).toBe('New bowl');
-    expect(stored.ingredients).toEqual([{ foodId: 'banana', grams: 100 }]);
+    expect(stored.ingredients).toEqual([{ foodId: 'chicken-breast-raw', grams: 100 }]);
   }
 
   test('an unchanged save never re-prices the entry after its recipe changes', () => {
@@ -369,16 +369,17 @@ describe('logged entry snapshots', () => {
 
     updateEntry('snap-entry', { meal: 'lunch' });
     let saved = getState().entries.find((item) => item.id === 'snap-entry')!;
-    expect(saved.kcal).toBe(60);
+    expect(saved.kcal).toBe(45);
     expect(saved.grams).toBe(50);
 
     // The UI also sends the logged portion when it has not actually changed.
     updateEntry('snap-entry', { meal: 'lunch', grams: 50 });
     saved = getState().entries.find((item) => item.id === 'snap-entry')!;
-    expect(saved.kcal).toBe(60);
-    expect(saved.p).toBe(11.3);
-    expect(saved.c).toBe(0);
-    expect(saved.f).toBe(1.3);
+    expect(saved.kcal).toBe(45);
+    expect(saved.p).toBe(0.6);
+    expect(saved.c).toBe(11.4);
+    expect(saved.f).toBe(0.2);
+    expect(saved.fiber).toBe(1.3);
     expect(saved.grams).toBe(50);
     flush();
   });
@@ -389,11 +390,12 @@ describe('logged entry snapshots', () => {
     updateEntry('snap-entry', { grams: 100 });
     const saved = getState().entries.find((item) => item.id === 'snap-entry')!;
     expect(saved.grams).toBe(100);
-    // 2 × the entry's 60 kcal — never 2 × the recipe's current banana values.
-    expect(saved.kcal).toBe(120);
-    expect(saved.p).toBe(22.6);
-    expect(saved.c).toBe(0);
-    expect(saved.f).toBe(2.6);
+    // 2 × the entry's 45 kcal — never the recipe's current chicken values.
+    expect(saved.kcal).toBe(90);
+    expect(saved.p).toBe(1.2);
+    expect(saved.c).toBe(22.8);
+    expect(saved.f).toBe(0.4);
+    expect(saved.fiber).toBe(2.6);
     flush();
   });
 });

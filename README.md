@@ -38,7 +38,7 @@ No account. No server. No analytics. No spinners.
 | Prefix-bucketed search with a widening fallback | **0.007 ms** over 128 foods; **0.09 ms** over a synthetic 10,000-food index |
 | Derived recipe nutrition, cached per food set | 0.0003 ms for a three-ingredient recipe |
 | Canvas charts at device pixel ratio | no chart library, redraw only on resize |
-| Hand-written CSS, one file | 31.5 KB before compression (6.9 KB gzip) |
+| Hand-written CSS, one file | 31.6 KB before compression (6.9 KB gzip) |
 | Static build + service worker | instant launch and offline use after the first visit |
 
 Measured on the development machine with `npm run bench` (Bun 1.4, Windows):
