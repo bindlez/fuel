@@ -224,7 +224,7 @@ suggestions — without touching the UI or the data model. That work is intentio
 ## Verification
 
 - `npm run build` — TypeScript strict type-check plus production build.
-- `npm test` — 27 tests / 70 assertions covering date-key arithmetic, target maths, unit
+- `npm test` — 29 tests / 90 assertions covering date-key arithmetic, target maths, unit
   round-trips, weight-trend rules, recipe nutrition and portions, entry-snapshot scaling,
   import sanitisation, search ranking and the prefix-bucket fallback.
 - `npm run bench` — correctness assertions and latency measurements.
@@ -236,8 +236,8 @@ suggestions — without touching the UI or the data model. That work is intentio
   category listing, delete with confirmation, logged entries preserved); in-place recipe
   editing (prefilled builder, live recalculation, entry snapshots untouched), the keyboard
   recipe flow (name → Enter → ingredient search → Enter → Ctrl+Enter save), the logged-entry
-  snapshot regression (an entry stays 195 kcal after its recipe's ingredients change, and a
-  doubled portion scales that snapshot to 390, not the new recipe's 89), the unsaved-draft
+  snapshot regression (an entry stays 45 kcal after its recipe's ingredients change, and a
+  doubled portion scales that snapshot to 90, not the new recipe's 120), the unsaved-draft
   guard on Cancel/Escape/X (cancel keeps the draft, discard drops it), a deleted recipe's
   entry still opening with an honest “food no longer in your library” state, “Erase entries”
   clearing the diary while keeping the recipe library, one Quick add and one New recipe in
