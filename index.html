@@ -2,14 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'"
+    />
+    <meta name="referrer" content="no-referrer" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Fuel — calories &amp; training</title>
     <meta
       name="description"
       content="A calorie and fitness tracker that opens instantly, works offline and keeps your data on your device."
     />
-    <meta name="theme-color" content="#08090a" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" id="theme-color" content="#08090a" />
+    <meta name="color-scheme" content="dark light" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
@@ -17,12 +22,46 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Fuel" />
+    <script>
+      // Apply the saved appearance before the first paint to avoid a flash.
+      try {
+        var theme = localStorage.getItem('fuel.theme');
+        if (theme === 'light' || theme === 'dark') {
+          document.documentElement.setAttribute('data-theme', theme);
+        }
+        var light =
+          theme === 'light' ||
+          (theme !== 'dark' && window.matchMedia('(prefers-color-scheme: light)').matches);
+        var themeColor = document.getElementById('theme-color');
+        if (themeColor) themeColor.setAttribute('content', light ? '#f6f7f3' : '#08090a');
+      } catch (error) {
+        /* storage blocked: fall back to the OS preference */
+      }
+    </script>
     <style>
       html,
       body {
         margin: 0;
         background: #08090a;
         color: #f4f6f8;
+      }
+      html[data-theme="light"],
+      html[data-theme="light"] body {
+        background: #f6f7f3;
+        color: #14181a;
+      }
+      html[data-theme="light"] #boot {
+        color: #5d8500;
+      }
+      @media (prefers-color-scheme: light) {
+        html:not([data-theme]),
+        html:not([data-theme]) body {
+          background: #f6f7f3;
+          color: #14181a;
+        }
+        html:not([data-theme]) #boot {
+          color: #5d8500;
+        }
       }
       #boot {
         position: fixed;

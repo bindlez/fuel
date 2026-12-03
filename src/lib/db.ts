@@ -130,3 +130,48 @@ export function flush(): void {
 export function storageLabel(): string {
   return mode === 'idb' ? 'IndexedDB' : 'localStorage';
 }
+
+/* --------------------------------------------------------- data safety -- */
+
+export type PersistenceState = 'granted' | 'denied' | 'unsupported';
+
+let persistence: PersistenceState | null = null;
+
+/** Cached result of the storage-persistence request, for a synchronous render. */
+export function persistenceStatus(): PersistenceState | null {
+  return persistence;
+}
+
+/**
+ * Ask the browser to keep Fuel's storage out of its eviction pool. Chrome and
+ * Safari usually decide silently; the result is only ever informational.
+ */
+export async function requestPersistence(): Promise<PersistenceState> {
+  if (typeof navigator === 'undefined' || !navigator.storage?.persist) {
+    persistence = 'unsupported';
+    return persistence;
+  }
+  try {
+    const already = navigator.storage.persisted ? await navigator.storage.persisted() : false;
+    persistence = already || (await navigator.storage.persist()) ? 'granted' : 'denied';
+  } catch {
+    persistence = 'denied';
+  }
+  return persistence;
+}
+
+export interface StorageUsage {
+  usage: number;
+  quota: number;
+}
+
+/** Bytes used and available, or null where the browser does not report them. */
+export async function storageUsage(): Promise<StorageUsage | null> {
+  if (typeof navigator === 'undefined' || !navigator.storage?.estimate) return null;
+  try {
+    const estimate = await navigator.storage.estimate();
+    return { usage: estimate.usage ?? 0, quota: estimate.quota ?? 0 };
+  } catch {
+    return null;
+  }
+}

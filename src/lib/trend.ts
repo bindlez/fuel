@@ -46,3 +46,34 @@ export function weightTrend(logs: WeighIn[], days: number, today: string): Weigh
     perWeek: change !== null && spanDays > 0 ? (change / spanDays) * 7 : null,
   };
 }
+
+export interface GoalProjection {
+  days: number;
+  weeks: number;
+  /** Local date key the goal weight would be reached at the current rate. */
+  date: string;
+}
+
+/**
+ * Project a goal date from the observed rate, not from today's scale weight.
+ * Returns null when there is no goal, no usable rate, or the trend is moving
+ * away from the goal — a made-up date would be worse than none.
+ */
+export function goalProjection(
+  currentKg: number,
+  goalKg: number,
+  perWeek: number | null,
+  anchor: string
+): GoalProjection | null {
+  if (!Number.isFinite(currentKg) || !Number.isFinite(goalKg)) return null;
+  if (currentKg <= 0 || goalKg <= 0) return null;
+  if (perWeek === null || !Number.isFinite(perWeek)) return null;
+  const delta = goalKg - currentKg;
+  // Within a rounding error of the goal: there is nothing to project.
+  if (Math.abs(delta) < 0.1) return null;
+  if (Math.abs(perWeek) < 0.02) return null;
+  if (Math.sign(delta) !== Math.sign(perWeek)) return null;
+  const days = Math.round((Math.abs(delta) / Math.abs(perWeek)) * 7);
+  if (!Number.isFinite(days) || days < 1 || days > 730) return null;
+  return { days, weeks: Math.round((days / 7) * 10) / 10, date: addDays(anchor, days) };
+}

@@ -6,18 +6,23 @@
 import { FOODS, FOOD_BY_ID, type Food } from '../data/foods';
 import { uid } from './format';
 import { save } from './db';
-import { addDays, todayKey } from './date';
+import { addDays, daysBetween, todayKey } from './date';
 import {
   autoTargets,
+  exerciseBurn,
+  normalizeMealSplit,
   scaleFood,
   scaleSnapshot,
+  weekBalance,
   type Macro,
+  type Micro,
   type Profile,
   type Targets,
   EMPTY_MACRO,
 } from './nutrition';
 import { buildIndex, type SearchIndex } from './search';
 import { recipeFood, type Recipe, type RecipeIngredient } from './recipes';
+import { normalizeBarcode } from './barcode';
 
 export type Meal = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 
@@ -30,7 +35,7 @@ export const MEAL_LABEL: Record<Meal, string> = {
   snack: 'Snacks',
 };
 
-export interface Entry extends Macro {
+export interface Entry extends Macro, Micro {
   id: string;
   date: string;
   meal: Meal;
@@ -52,6 +57,129 @@ export interface Workout {
 export interface WeightLog {
   date: string;
   kg: number;
+  /** Profile weight before the first weigh-in was saved, so deleting it can restore targets. */
+  profileBefore?: number;
+}
+
+export interface WaterLog {
+  date: string;
+  ml: number;
+}
+
+export interface Fast {
+  id: string;
+  /** epoch milliseconds */
+  start: number;
+  /** absent while the fast is running */
+  end?: number;
+  goalHours: number;
+}
+
+export interface StrengthSet {
+  reps: number;
+  kg: number;
+}
+
+export interface StrengthExercise {
+  id: string;
+  name: string;
+  sets: StrengthSet[];
+}
+
+export interface StrengthSession {
+  id: string;
+  date: string;
+  name: string;
+  minutes: number;
+  /** burned calories captured when the session was saved */
+  kcal: number;
+  exercises: StrengthExercise[];
+  at: number;
+}
+
+export type MeasurementKey = 'waist' | 'hips' | 'chest' | 'arm' | 'thigh';
+
+export interface Measurement {
+  date: string;
+  /** Always centimetres, whichever units the profile uses. */
+  waist?: number;
+  hips?: number;
+  chest?: number;
+  arm?: number;
+  thigh?: number;
+}
+
+export type VitalKey = 'bodyFat' | 'restingHr' | 'systolic' | 'diastolic' | 'sleepHours';
+
+/** One optional check-in per day; blood pressure is stored as the two numbers. */
+export interface VitalLog {
+  date: string;
+  /** percent */
+  bodyFat?: number;
+  /** beats per minute */
+  restingHr?: number;
+  /** mmHg */
+  systolic?: number;
+  diastolic?: number;
+  /** hours */
+  sleepHours?: number;
+}
+
+export interface DailyNote {
+  date: string;
+  text: string;
+  at: number;
+}
+
+export interface PlannedMeal {
+  id: string;
+  date: string;
+  meal: Meal;
+  recipeId: string;
+  servings: number;
+}
+
+export type BudgetMode = 'daily' | 'weekly';
+
+export interface Habits {
+  waterMl: number;
+  fastHours: number;
+  /** Display and target carbs after subtracting fibre. */
+  netCarbs: boolean;
+  /** Add exercise burn to the day's calorie budget. */
+  exerciseCredit: boolean;
+  /** Share of the calorie budget for breakfast, lunch, dinner and snacks. */
+  mealSplit: number[];
+  /** Show a daily ring plus a weekly balance, or judge the week as one budget. */
+  budgetMode: BudgetMode;
+}
+
+export interface ShoppingRow {
+  foodId: string;
+  name: string;
+  grams: number;
+}
+
+/** A saved, named combination of logged rows. It owns the values it held. */
+export interface PlateItem extends Macro, Micro {
+  name: string;
+  foodId?: string;
+  grams?: number;
+}
+
+export interface Plate {
+  id: string;
+  name: string;
+  items: PlateItem[];
+  createdAt: number;
+  at: number;
+}
+
+export interface BarcodeLink {
+  /** Canonical GTIN digits (UPC-A is stored as its 13-digit EAN form). */
+  code: string;
+  foodId: string;
+  at: number;
 }
 
 export interface Settings {
@@ -59,18 +187,32 @@ export interface Settings {
   /** When false, targets are derived from the profile every read. */
   manual: boolean;
   manualTargets: Targets;
+  habits: Habits;
 }
 
 export interface AppState {
-  version: 1;
+  version: 2;
   /** Monotonic write timestamp, used to pick the freshest snapshot on load. */
   savedAt?: number;
   entries: Entry[];
   workouts: Workout[];
   weights: WeightLog[];
+  water: WaterLog[];
+  fasts: Fast[];
+  strength: StrengthSession[];
+  measurements: Measurement[];
+  vitals: VitalLog[];
+  notes: DailyNote[];
+  plan: PlannedMeal[];
+  barcodes: BarcodeLink[];
+  plates: Plate[];
   favorites: string[];
   customFoods: Food[];
   recipes: Recipe[];
+  /** Grams last logged for a food, so a repeat log does not re-ask. */
+  portions: Record<string, number>;
+  /** Epoch milliseconds of the last JSON backup; 0 when never exported. */
+  lastExportAt: number;
   settings: Settings;
   onboarded: boolean;
 }
@@ -91,19 +233,38 @@ function defaultSettings(): Settings {
     profile: { ...DEFAULT_PROFILE },
     manual: false,
     manualTargets: autoTargets(DEFAULT_PROFILE),
+    habits: {
+      waterMl: 2500,
+      fastHours: 16,
+      netCarbs: false,
+      exerciseCredit: true,
+      mealSplit: [25, 30, 35, 10],
+      budgetMode: 'daily',
+    },
   };
 }
 
 export function emptyState(): AppState {
   return {
-    version: 1,
+    version: 2,
     savedAt: 0,
     entries: [],
     workouts: [],
     weights: [],
+    water: [],
+    fasts: [],
+    strength: [],
+    measurements: [],
+    vitals: [],
+    notes: [],
+    plan: [],
+    barcodes: [],
+    plates: [],
     favorites: [],
     customFoods: [],
     recipes: [],
+    portions: {},
+    lastExportAt: 0,
     settings: defaultSettings(),
     onboarded: false,
   };
@@ -150,6 +311,12 @@ export function migrate(raw: unknown): AppState {
   }
   if (!['lose', 'maintain', 'gain'].includes(profile.goal)) profile.goal = DEFAULT_PROFILE.goal;
   if (!['metric', 'imperial'].includes(profile.units)) profile.units = DEFAULT_PROFILE.units;
+  const goalWeight = profile.goalWeightKg;
+  if (typeof goalWeight !== 'number' || !Number.isFinite(goalWeight) || goalWeight < 30 || goalWeight > 400) {
+    delete profile.goalWeightKg;
+  } else {
+    profile.goalWeightKg = Math.round(goalWeight * 10) / 10;
+  }
 
   const auto = autoTargets(profile);
   const manual = data.settings?.manualTargets;
@@ -162,6 +329,14 @@ export function migrate(raw: unknown): AppState {
       carbs: num(manual?.carbs, auto.carbs, 0, 1000),
       fat: num(manual?.fat, auto.fat, 0, 400),
       fiber: num(manual?.fiber, auto.fiber, 0, 200),
+    },
+    habits: {
+      waterMl: num(data.settings?.habits?.waterMl, 2500, 500, 6000),
+      fastHours: num(data.settings?.habits?.fastHours, 16, 10, 48),
+      netCarbs: Boolean(data.settings?.habits?.netCarbs),
+      exerciseCredit: data.settings?.habits?.exerciseCredit !== false,
+      mealSplit: normalizeMealSplit(data.settings?.habits?.mealSplit),
+      budgetMode: data.settings?.habits?.budgetMode === 'weekly' ? 'weekly' : 'daily',
     },
   };
 
@@ -185,27 +360,107 @@ export function migrate(raw: unknown): AppState {
           .filter((recipe) => recipe.ingredients.length > 0)
       )
     : [];
+  const recipeIds = new Set(recipes.map((recipe) => recipe.id));
+  // A link is useful only while its food still resolves. Prefer the newest
+  // link when an imported payload maps one code twice.
+  const barcodes = dedupeBarcodes(
+    Array.isArray(data.barcodes)
+      ? data.barcodes
+          .map(sanitizeBarcodeLink)
+          .filter((link): link is BarcodeLink => link !== null)
+          .filter(
+            (link) =>
+              FOOD_BY_ID.has(link.foodId) || customIds.has(link.foodId) || recipeIds.has(link.foodId)
+          )
+      : []
+  );
+  const plates = dedupePlates(
+    Array.isArray(data.plates)
+      ? data.plates
+          .filter(isPlate)
+          .map(sanitizePlate)
+          .filter((plate) => plate.items.length > 0)
+      : []
+  );
 
   return {
-    version: 1,
+    version: 2,
     savedAt: num((data as { savedAt?: unknown }).savedAt, 0, 0, Number.MAX_SAFE_INTEGER),
     entries: Array.isArray(data.entries) ? data.entries.filter(isEntry).map(sanitizeEntry) : [],
     workouts: Array.isArray(data.workouts) ? data.workouts.filter(isWorkout).map(sanitizeWorkout) : [],
     weights: dedupeWeights(
       Array.isArray(data.weights) ? data.weights.filter(isWeight).map(sanitizeWeight) : []
     ),
+    water: dedupeWater(
+      Array.isArray(data.water) ? data.water.filter(isWater).map(sanitizeWater) : []
+    ),
+    fasts: Array.isArray(data.fasts) ? data.fasts.filter(isFast).map(sanitizeFast) : [],
+    strength: Array.isArray(data.strength)
+      ? data.strength
+          .filter(isStrengthSession)
+          .map(sanitizeStrengthSession)
+          .filter((session) => session.exercises.length > 0)
+      : [],
+    measurements: dedupeMeasurements(
+      Array.isArray(data.measurements)
+        ? data.measurements.filter(isMeasurement).map(sanitizeMeasurement)
+        : []
+    ),
+    vitals: dedupeVitals(
+      Array.isArray(data.vitals) ? data.vitals.filter(isVital).map(sanitizeVital) : []
+    ),
+    notes: dedupeNotes(
+      Array.isArray(data.notes)
+        ? data.notes
+            .filter(isNote)
+            .map(sanitizeNote)
+            .filter((note): note is DailyNote => note !== null)
+        : []
+    ),
+    plan: Array.isArray(data.plan)
+      ? data.plan
+          .filter(isPlanItem)
+          .map(sanitizePlanItem)
+          .filter((item) => recipeIds.has(item.recipeId))
+      : [],
+    barcodes,
+    plates,
     favorites: Array.isArray(data.favorites) ? data.favorites.filter((id) => typeof id === 'string') : [],
     customFoods,
     recipes,
+    portions: sanitizePortions(data.portions),
+    lastExportAt: num(
+      (data as { lastExportAt?: unknown }).lastExportAt,
+      0,
+      0,
+      Number.MAX_SAFE_INTEGER
+    ),
     settings,
     onboarded: Boolean(data.onboarded),
   };
+}
+
+function sanitizePortions(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!id || id.length > 80) continue;
+    const grams = typeof value === 'number' ? value : Number(value);
+    if (!Number.isFinite(grams) || grams <= 0) continue;
+    out[id] = Math.round(Math.min(5_000, Math.max(1, grams)));
+  }
+  return out;
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function isDate(value: unknown): value is string {
   return typeof value === 'string' && DATE_RE.test(value);
+}
+
+function optionalNutrient(value: unknown, max: number): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
+  return Math.round(Math.min(max, value) * 10) / 10;
 }
 
 function isEntry(value: unknown): value is Entry {
@@ -246,6 +501,9 @@ function sanitizeEntry(entry: Entry): Entry {
     c: num(entry.c, 0, 0, 10_000),
     f: num(entry.f, 0, 0, 10_000),
     fiber: num(entry.fiber, 0, 0, 10_000),
+    sugar: optionalNutrient(entry.sugar, 10_000),
+    satFat: optionalNutrient(entry.satFat, 10_000),
+    sodium: optionalNutrient(entry.sodium, 100_000),
     grams: entry.grams === undefined ? undefined : num(entry.grams, 0, 0, 100_000),
     at: num(entry.at, 0, 0, Number.MAX_SAFE_INTEGER),
   };
@@ -260,7 +518,229 @@ function sanitizeWorkout(workout: Workout): Workout {
 }
 
 function sanitizeWeight(log: WeightLog): WeightLog {
-  return { ...log, kg: num(log.kg, 0, 0, 500) };
+  return {
+    ...log,
+    kg: num(log.kg, 0, 0, 500),
+    profileBefore:
+      typeof log.profileBefore === 'number' && Number.isFinite(log.profileBefore) && log.profileBefore > 0
+        ? num(log.profileBefore, 0, 1, 500)
+        : undefined,
+  };
+}
+
+function isWater(value: unknown): value is WaterLog {
+  if (!value || typeof value !== 'object') return false;
+  const log = value as WaterLog;
+  return isDate(log.date) && Number.isFinite(log.ml);
+}
+
+function sanitizeWater(log: WaterLog): WaterLog {
+  return { date: log.date, ml: num(log.ml, 0, 0, 10_000) };
+}
+
+function dedupeWater(logs: WaterLog[]): WaterLog[] {
+  const byDate = new Map<string, WaterLog>();
+  for (const log of logs) {
+    const current = byDate.get(log.date);
+    byDate.set(log.date, { date: log.date, ml: Math.min(10_000, (current?.ml ?? 0) + log.ml) });
+  }
+  return [...byDate.values()];
+}
+
+function isFast(value: unknown): value is Fast {
+  if (!value || typeof value !== 'object') return false;
+  const fast = value as Fast;
+  return (
+    typeof fast.id === 'string' &&
+    fast.id.length > 0 &&
+    Number.isFinite(fast.start) &&
+    Number.isFinite(fast.goalHours) &&
+    (fast.end === undefined || Number.isFinite(fast.end))
+  );
+}
+
+function sanitizeFast(fast: Fast): Fast {
+  const start = num(fast.start, Date.now(), 0, Number.MAX_SAFE_INTEGER);
+  const end = fast.end === undefined ? undefined : num(fast.end, start, start, Number.MAX_SAFE_INTEGER);
+  return {
+    id: fast.id.slice(0, 80),
+    start,
+    end,
+    goalHours: num(fast.goalHours, 16, 10, 48),
+  };
+}
+
+function isStrengthSession(value: unknown): value is StrengthSession {
+  if (!value || typeof value !== 'object') return false;
+  const session = value as StrengthSession;
+  return (
+    typeof session.id === 'string' &&
+    isDate(session.date) &&
+    typeof session.name === 'string' &&
+    Array.isArray(session.exercises)
+  );
+}
+
+function sanitizeStrengthSession(session: StrengthSession): StrengthSession {
+  const exercises: StrengthExercise[] = [];
+  for (const exercise of session.exercises.slice(0, 30)) {
+    if (!exercise || typeof exercise !== 'object') continue;
+    if (typeof exercise.name !== 'string' || !exercise.name.trim()) continue;
+    if (!Array.isArray(exercise.sets)) continue;
+    const sets: StrengthSet[] = [];
+    for (const set of exercise.sets.slice(0, 20)) {
+      if (!set || typeof set !== 'object') continue;
+      if (!Number.isFinite(set.reps) || !Number.isFinite(set.kg)) continue;
+      sets.push({
+        reps: Math.round(num(set.reps, 0, 0, 1_000)),
+        kg: Math.round(num(set.kg, 0, 0, 1_000) * 10) / 10,
+      });
+    }
+    if (!sets.length) continue;
+    exercises.push({
+      id: typeof exercise.id === 'string' && exercise.id ? exercise.id.slice(0, 80) : `exercise-${exercises.length}`,
+      name: exercise.name.trim().slice(0, 80),
+      sets,
+    });
+  }
+  return {
+    id: session.id.slice(0, 80),
+    date: session.date,
+    name: session.name.trim().slice(0, 80) || 'Workout',
+    minutes: num(session.minutes, 45, 0, 600),
+    kcal: num(session.kcal, 0, 0, 10_000),
+    exercises,
+    at: num(session.at, 0, 0, Number.MAX_SAFE_INTEGER),
+  };
+}
+
+const MEASUREMENT_KEYS: MeasurementKey[] = ['waist', 'hips', 'chest', 'arm', 'thigh'];
+
+function isMeasurement(value: unknown): value is Measurement {
+  if (!value || typeof value !== 'object') return false;
+  const measurement = value as Measurement;
+  if (!isDate(measurement.date)) return false;
+  return MEASUREMENT_KEYS.some((key) => Number.isFinite(measurement[key]));
+}
+
+function sanitizeMeasurement(measurement: Measurement): Measurement {
+  const out: Measurement = { date: measurement.date };
+  for (const key of MEASUREMENT_KEYS) {
+    const value = measurement[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      out[key] = Math.round(num(value, 0, 0, 500) * 10) / 10;
+    }
+  }
+  return out;
+}
+
+function dedupeMeasurements(logs: Measurement[]): Measurement[] {
+  const byDate = new Map<string, Measurement>();
+  for (const log of logs) byDate.set(log.date, log);
+  return [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
+const VITAL_RANGES: Record<VitalKey, { min: number; max: number; decimals: number }> = {
+  bodyFat: { min: 1, max: 75, decimals: 1 },
+  restingHr: { min: 20, max: 250, decimals: 0 },
+  systolic: { min: 50, max: 300, decimals: 0 },
+  diastolic: { min: 30, max: 200, decimals: 0 },
+  sleepHours: { min: 0.1, max: 24, decimals: 1 },
+};
+const VITAL_KEYS = Object.keys(VITAL_RANGES) as VitalKey[];
+
+function isVital(value: unknown): value is VitalLog {
+  if (!value || typeof value !== 'object') return false;
+  const log = value as VitalLog;
+  if (!isDate(log.date)) return false;
+  return VITAL_KEYS.some((key) => Number.isFinite(log[key]));
+}
+
+function sanitizeVital(log: VitalLog): VitalLog {
+  const next: VitalLog = { date: log.date };
+  for (const key of VITAL_KEYS) {
+    const value = log[key];
+    if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+    const range = VITAL_RANGES[key];
+    const factor = 10 ** range.decimals;
+    next[key] = Math.round(Math.min(range.max, Math.max(range.min, value)) * factor) / factor;
+  }
+  return next;
+}
+
+function dedupeVitals(logs: VitalLog[]): VitalLog[] {
+  const byDate = new Map<string, VitalLog>();
+  for (const log of logs) byDate.set(log.date, log);
+  return [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
+function isNote(value: unknown): value is DailyNote {
+  if (!value || typeof value !== 'object') return false;
+  const note = value as DailyNote;
+  return isDate(note.date) && typeof note.text === 'string';
+}
+
+function sanitizeNote(note: DailyNote): DailyNote | null {
+  const text = note.text.replace(/\r\n/g, '\n').trim().slice(0, 2_000);
+  if (!text) return null;
+  return {
+    date: note.date,
+    text,
+    at: num(note.at, 0, 0, Number.MAX_SAFE_INTEGER),
+  };
+}
+
+function dedupeNotes(notes: DailyNote[]): DailyNote[] {
+  const byDate = new Map<string, DailyNote>();
+  for (const note of notes) {
+    const current = byDate.get(note.date);
+    if (!current || note.at >= current.at) byDate.set(note.date, note);
+  }
+  return [...byDate.values()];
+}
+
+function isPlanItem(value: unknown): value is PlannedMeal {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as PlannedMeal;
+  return (
+    typeof item.id === 'string' &&
+    isDate(item.date) &&
+    MEALS.includes(item.meal) &&
+    typeof item.recipeId === 'string' &&
+    Number.isFinite(item.servings)
+  );
+}
+
+function sanitizeBarcodeLink(value: unknown): BarcodeLink | null {
+  if (!value || typeof value !== 'object') return null;
+  const link = value as Partial<BarcodeLink>;
+  if (typeof link.foodId !== 'string' || !link.foodId) return null;
+  const code = normalizeBarcode(String(link.code ?? ''));
+  if (!code) return null;
+  return {
+    code,
+    foodId: link.foodId.slice(0, 80),
+    at: num(link.at, 0, 0, Number.MAX_SAFE_INTEGER),
+  };
+}
+
+function dedupeBarcodes(links: BarcodeLink[]): BarcodeLink[] {
+  const byCode = new Map<string, BarcodeLink>();
+  for (const link of links) {
+    const current = byCode.get(link.code);
+    if (!current || link.at >= current.at) byCode.set(link.code, link);
+  }
+  return [...byCode.values()];
+}
+
+function sanitizePlanItem(item: PlannedMeal): PlannedMeal {
+  return {
+    id: item.id.slice(0, 80),
+    date: item.date,
+    meal: item.meal,
+    recipeId: item.recipeId.slice(0, 80),
+    servings: Math.round(num(item.servings, 1, 1, 12)),
+  };
 }
 
 function isFood(value: unknown): value is Food {
@@ -283,6 +763,9 @@ function sanitizeFood(food: Food): Food {
     c: num(food.c, 0, 0, 1_000),
     f: num(food.f, 0, 0, 1_000),
     fiber: num(food.fiber, 0, 0, 1_000),
+    sugar: optionalNutrient(food.sugar, 1_000),
+    satFat: optionalNutrient(food.satFat, 1_000),
+    sodium: optionalNutrient(food.sodium, 100_000),
     // A portion cannot be zero-length: the sheet divides by these.
     sg: num(food.sg, 100, 1, 5_000),
     sl: typeof food.sl === 'string' && food.sl.trim() ? food.sl.trim().slice(0, 40) : '100 g',
@@ -325,6 +808,54 @@ function dedupeRecipes(recipes: Recipe[]): Recipe[] {
   const byId = new Map<string, Recipe>();
   for (const recipe of recipes) byId.set(recipe.id, recipe);
   return [...byId.values()].slice(0, 500);
+}
+
+function isPlate(value: unknown): value is Plate {
+  if (!value || typeof value !== 'object') return false;
+  const plate = value as Plate;
+  return (
+    typeof plate.id === 'string' &&
+    plate.id.length > 0 &&
+    typeof plate.name === 'string' &&
+    Array.isArray(plate.items)
+  );
+}
+
+function sanitizePlate(plate: Plate): Plate {
+  const items: PlateItem[] = [];
+  for (const item of plate.items) {
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.name !== 'string' || !item.name.trim()) continue;
+    if (!Number.isFinite(item.kcal)) continue;
+    items.push({
+      name: item.name.trim().slice(0, 80),
+      foodId: typeof item.foodId === 'string' && item.foodId ? item.foodId.slice(0, 80) : undefined,
+      grams:
+        item.grams === undefined ? undefined : num(item.grams, 0, 0, 100_000),
+      kcal: num(item.kcal, 0, 0, 100_000),
+      p: num(item.p, 0, 0, 10_000),
+      c: num(item.c, 0, 0, 10_000),
+      f: num(item.f, 0, 0, 10_000),
+      fiber: num(item.fiber, 0, 0, 10_000),
+      sugar: optionalNutrient(item.sugar, 10_000),
+      satFat: optionalNutrient(item.satFat, 10_000),
+      sodium: optionalNutrient(item.sodium, 100_000),
+    });
+  }
+  const safeId = plate.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+  return {
+    id: safeId || `plate-${plate.at ?? 0}`,
+    name: plate.name.trim().slice(0, 80) || 'Plate',
+    items,
+    createdAt: num(plate.createdAt, 0, 0, Number.MAX_SAFE_INTEGER),
+    at: num(plate.at, 0, 0, Number.MAX_SAFE_INTEGER),
+  };
+}
+
+function dedupePlates(plates: Plate[]): Plate[] {
+  const byId = new Map<string, Plate>();
+  for (const plate of plates) byId.set(plate.id, plate);
+  return [...byId.values()].slice(0, 100);
 }
 
 function dedupeWeights(logs: WeightLog[]): WeightLog[] {
@@ -394,6 +925,46 @@ export function findFood(id: string | undefined): Food | undefined {
   );
 }
 
+/* -------------------------------------------------------------- barcodes -- */
+
+/** Resolve a scanned code through the local link table; no catalog request. */
+export function lookupBarcode(raw: string): Food | undefined {
+  const code = normalizeBarcode(raw);
+  if (!code) return undefined;
+  const link = state.barcodes.find((item) => item.code === code);
+  return link ? findFood(link.foodId) : undefined;
+}
+
+export function linkBarcode(raw: string, foodId: string): BarcodeLink | null {
+  const code = normalizeBarcode(raw);
+  if (!code || !findFood(foodId)) return null;
+  state.barcodes = state.barcodes.filter((link) => link.code !== code);
+  const link: BarcodeLink = { code, foodId, at: Date.now() };
+  state.barcodes.push(link);
+  commit();
+  return link;
+}
+
+export function unlinkBarcode(raw: string): boolean {
+  const code = normalizeBarcode(raw);
+  if (!code) return false;
+  const before = state.barcodes.length;
+  state.barcodes = state.barcodes.filter((link) => link.code !== code);
+  if (state.barcodes.length === before) return false;
+  commit();
+  return true;
+}
+
+export function barcodeLinks(): Array<BarcodeLink & { food: Food }> {
+  return state.barcodes
+    .map((link) => {
+      const food = findFood(link.foodId);
+      return food ? { ...link, food } : null;
+    })
+    .filter((link): link is BarcodeLink & { food: Food } => link !== null)
+    .sort((a, b) => b.at - a.at);
+}
+
 export function recipesAsFoods(): Food[] {
   return [...recipeMap().values()];
 }
@@ -452,6 +1023,8 @@ export function removeRecipe(id: string): void {
   state.recipes = state.recipes.filter((recipe) => recipe.id !== id);
   if (state.recipes.length === before) return;
   state.favorites = state.favorites.filter((foodId) => foodId !== id);
+  state.plan = state.plan.filter((item) => item.recipeId !== id);
+  state.barcodes = state.barcodes.filter((link) => link.foodId !== id);
   invalidateFoods();
   commit();
 }
@@ -488,11 +1061,392 @@ export function totalsFor(date: string): Macro {
 export function burnedFor(date: string): number {
   let total = 0;
   for (const workout of state.workouts) if (workout.date === date) total += workout.kcal;
+  for (const session of state.strength) if (session.date === date) total += session.kcal;
   return total;
 }
 
 export function workoutsFor(date: string): Workout[] {
   return state.workouts.filter((workout) => workout.date === date);
+}
+
+/* --------------------------------------------------------------- wellness */
+
+export function waterFor(date: string): number {
+  return state.water.find((log) => log.date === date)?.ml ?? 0;
+}
+
+export function addWater(date: string, deltaMl: number): void {
+  if (!Number.isFinite(deltaMl) || deltaMl === 0) return;
+  const existing = state.water.find((log) => log.date === date);
+  const next = Math.max(0, Math.min(10_000, Math.round((existing?.ml ?? 0) + deltaMl)));
+  if (existing) {
+    if (next === 0) state.water = state.water.filter((log) => log.date !== date);
+    else existing.ml = next;
+  } else if (next > 0) {
+    state.water.push({ date, ml: next });
+  }
+  commit();
+}
+
+export function activeFast(): Fast | undefined {
+  return state.fasts.find((fast) => fast.end === undefined);
+}
+
+export function fastsSorted(): Fast[] {
+  return [...state.fasts].sort((a, b) => b.start - a.start);
+}
+
+export function startFast(goalHours: number): Fast {
+  const running = activeFast();
+  if (running) return running;
+  const fast: Fast = {
+    id: uid(),
+    start: Date.now(),
+    goalHours: Math.max(10, Math.min(48, Math.round(goalHours))),
+  };
+  state.fasts.push(fast);
+  commit();
+  return fast;
+}
+
+export function endFast(): void {
+  const fast = activeFast();
+  if (!fast) return;
+  fast.end = Math.max(fast.start + 60_000, Date.now());
+  commit();
+}
+
+export function strengthFor(date: string): StrengthSession[] {
+  return state.strength
+    .filter((session) => session.date === date)
+    .sort((a, b) => b.at - a.at);
+}
+
+export function strengthSorted(): StrengthSession[] {
+  return [...state.strength].sort((a, b) => (a.date === b.date ? b.at - a.at : b.date.localeCompare(a.date)));
+}
+
+export function lastStrengthSession(): StrengthSession | undefined {
+  return strengthSorted()[0];
+}
+
+export function addStrengthSession(input: {
+  date: string;
+  name: string;
+  minutes: number;
+  exercises: StrengthExercise[];
+}): StrengthSession | null {
+  const exercises = input.exercises
+    .map((exercise) => ({
+      ...exercise,
+      name: exercise.name.trim(),
+      sets: exercise.sets.filter((set) => set.reps > 0 && set.kg >= 0),
+    }))
+    .filter((exercise) => exercise.name && exercise.sets.length);
+  if (!exercises.length) return null;
+  const minutes = Math.max(1, Math.min(600, Math.round(input.minutes)));
+  const session: StrengthSession = {
+    id: uid(),
+    date: input.date,
+    name: input.name.trim() || 'Workout',
+    minutes,
+    kcal: exerciseBurn(3.5, state.settings.profile.weightKg, minutes),
+    exercises,
+    at: Date.now(),
+  };
+  state.strength.push(session);
+  commit();
+  return session;
+}
+
+export function removeStrengthSession(id: string): void {
+  state.strength = state.strength.filter((session) => session.id !== id);
+  commit();
+}
+
+export function measurementsSorted(): Measurement[] {
+  return [...state.measurements].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export function latestMeasurement(): Measurement | undefined {
+  const sorted = measurementsSorted();
+  return sorted[sorted.length - 1];
+}
+
+export function saveMeasurement(date: string, values: Partial<Omit<Measurement, 'date'>>): void {
+  const existing = state.measurements.find((log) => log.date === date);
+  // Replace the day's fields rather than merging: clearing an input must clear
+  // that measurement. Blank fields are intentionally omitted by the sheet.
+  const next: Measurement = { date };
+  for (const key of MEASUREMENT_KEYS) {
+    const value = values[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      next[key] = Math.round(Math.min(500, value) * 10) / 10;
+    }
+  }
+  if (!MEASUREMENT_KEYS.some((key) => next[key] !== undefined)) return;
+  if (existing) state.measurements = state.measurements.map((log) => (log.date === date ? next : log));
+  else state.measurements.push(next);
+  commit();
+}
+
+export function removeMeasurement(date: string): void {
+  state.measurements = state.measurements.filter((log) => log.date !== date);
+  commit();
+}
+
+export function vitalsSorted(): VitalLog[] {
+  return [...state.vitals].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export function latestVitals(): VitalLog | undefined {
+  const sorted = vitalsSorted();
+  return sorted[sorted.length - 1];
+}
+
+export function vitalsFor(date: string): VitalLog | undefined {
+  return state.vitals.find((log) => log.date === date);
+}
+
+/** Replace the day's values so clearing a field clears that metric. */
+export function saveVitals(date: string, values: Partial<Omit<VitalLog, 'date'>>): void {
+  const existing = vitalsFor(date);
+  const next: VitalLog = { date };
+  for (const key of VITAL_KEYS) {
+    const value = values[key];
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) continue;
+    const range = VITAL_RANGES[key];
+    const factor = 10 ** range.decimals;
+    next[key] = Math.round(Math.min(range.max, Math.max(range.min, value)) * factor) / factor;
+  }
+  if (!VITAL_KEYS.some((key) => next[key] !== undefined)) return;
+  if (existing) state.vitals = state.vitals.map((log) => (log.date === date ? next : log));
+  else state.vitals.push(next);
+  commit();
+}
+
+export function removeVitals(date: string): void {
+  state.vitals = state.vitals.filter((log) => log.date !== date);
+  commit();
+}
+
+export function noteFor(date: string): string {
+  return state.notes.find((note) => note.date === date)?.text ?? '';
+}
+
+export function saveNote(date: string, text: string): void {
+  const value = text.replace(/\r\n/g, '\n').trim().slice(0, 2_000);
+  if (!value) {
+    removeNote(date);
+    return;
+  }
+  const existing = state.notes.find((note) => note.date === date);
+  if (existing) {
+    existing.text = value;
+    existing.at = Date.now();
+  } else {
+    state.notes.push({ date, text: value, at: Date.now() });
+  }
+  commit();
+}
+
+export function removeNote(date: string): void {
+  const before = state.notes.length;
+  state.notes = state.notes.filter((note) => note.date !== date);
+  if (state.notes.length !== before) commit();
+}
+
+/* ------------------------------------------------------------------- plan */
+
+export function plannedFor(date: string): PlannedMeal[] {
+  const order = new Map(MEALS.map((meal, index) => [meal, index]));
+  return state.plan
+    .filter((item) => item.date === date)
+    .sort((a, b) => (order.get(a.meal) ?? 0) - (order.get(b.meal) ?? 0));
+}
+
+export function plannedFood(item: PlannedMeal): { food: Food; grams: number; macros: Macro } | null {
+  const food = findFood(item.recipeId);
+  if (!food) return null;
+  const grams = food.sg * item.servings;
+  return { food, grams, macros: scaleFood(food, grams) };
+}
+
+export function addPlannedMeal(date: string, meal: Meal, recipeId: string, servings = 1): boolean {
+  if (!recipeById(recipeId)) return false;
+  state.plan.push({
+    id: uid(),
+    date,
+    meal,
+    recipeId,
+    servings: Math.max(1, Math.min(12, Math.round(servings))),
+  });
+  commit();
+  return true;
+}
+
+export function removePlannedMeal(id: string): void {
+  state.plan = state.plan.filter((item) => item.id !== id);
+  commit();
+}
+
+/** Log one planned recipe as a normal, snapshot-owning diary entry. */
+export function logPlannedMeal(id: string): Entry | null {
+  const item = state.plan.find((planned) => planned.id === id);
+  if (!item) return null;
+  const resolved = plannedFood(item);
+  if (!resolved) return null;
+  const entry: Entry = {
+    id: uid(),
+    date: item.date,
+    meal: item.meal,
+    name: resolved.food.name,
+    foodId: resolved.food.id,
+    grams: Math.round(resolved.grams),
+    at: Date.now(),
+    ...resolved.macros,
+  };
+  state.entries.push(entry);
+  state.plan = state.plan.filter((planned) => planned.id !== id);
+  commit();
+  return entry;
+}
+
+export function logPlannedDay(date: string): number {
+  const items = plannedFor(date);
+  let count = 0;
+  const at = Date.now();
+  for (const item of items) {
+    const resolved = plannedFood(item);
+    if (!resolved) continue;
+    state.entries.push({
+      id: uid(),
+      date,
+      meal: item.meal,
+      name: resolved.food.name,
+      foodId: resolved.food.id,
+      grams: Math.round(resolved.grams),
+      at: at + count,
+      ...resolved.macros,
+    });
+    count++;
+  }
+  if (count) {
+    const logged = new Set(items.map((item) => item.id));
+    state.plan = state.plan.filter((item) => !logged.has(item.id));
+    commit();
+  }
+  return count;
+}
+
+/** Aggregate recipe ingredients across a list of planned dates. */
+export function shoppingList(dates: string[]): ShoppingRow[] {
+  const wanted = new Set(dates);
+  const grams = new Map<string, number>();
+  for (const item of state.plan) {
+    if (!wanted.has(item.date)) continue;
+    const recipe = recipeById(item.recipeId);
+    if (!recipe) continue;
+    const scale = item.servings / Math.max(1, recipe.servings);
+    for (const ingredient of recipe.ingredients) {
+      grams.set(ingredient.foodId, (grams.get(ingredient.foodId) ?? 0) + ingredient.grams * scale);
+    }
+  }
+  const rows: ShoppingRow[] = [];
+  for (const [foodId, value] of grams) {
+    const food = findFood(foodId);
+    if (food) rows.push({ foodId, name: food.name, grams: Math.round(value) });
+  }
+  return rows.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** A new log owns the source entry's snapshot; never re-read a food or recipe. */
+function cloneLoggedEntry(entry: Entry, date: string, meal: Meal, at: number): Entry {
+  return { ...entry, id: uid(), date, meal, at };
+}
+
+/** Copy one meal into a day and meal, returning the new snapshot-owning rows. */
+export function repeatMeal(
+  fromDate: string,
+  toDate: string,
+  fromMeal: Meal,
+  toMeal: Meal = fromMeal
+): Entry[] {
+  const source = entriesForMeal(fromDate, fromMeal);
+  if (!source.length) return [];
+  const at = Date.now();
+  const copies = source.map((entry, index) => cloneLoggedEntry(entry, toDate, toMeal, at + index));
+  state.entries.push(...copies);
+  commit();
+  return copies;
+}
+
+/** Backwards-compatible count wrapper for the old one-tap copy. */
+export function copyMeal(fromDate: string, toDate: string, meal: Meal): number {
+  return repeatMeal(fromDate, toDate, meal, meal).length;
+}
+
+/** Copy every food entry from one day, keeping each row's original meal and snapshot. */
+export function copyDay(fromDate: string, toDate: string): Entry[] {
+  if (fromDate === toDate) return [];
+  const source = state.entries.filter((entry) => entry.date === fromDate);
+  if (!source.length) return [];
+  const at = Date.now();
+  const copies = source.map((entry, index) => cloneLoggedEntry(entry, toDate, entry.meal, at + index));
+  state.entries.push(...copies);
+  commit();
+  return copies;
+}
+
+/** Duplicate one logged row in place, preserving its exact nutrition snapshot. */
+export function duplicateEntry(id: string): Entry | null {
+  const index = state.entries.findIndex((entry) => entry.id === id);
+  if (index < 0) return null;
+  const source = state.entries[index];
+  const copy = cloneLoggedEntry(source, source.date, source.meal, Date.now());
+  // Keep the copy beside the row it came from, not at the bottom of the day.
+  state.entries.splice(index + 1, 0, copy);
+  commit();
+  return copy;
+}
+
+/** Add several library foods in one commit, each with its own snapshot. */
+export function addFoodsToDiary(
+  items: { food: Food; grams: number }[],
+  date: string,
+  meal: Meal
+): Entry[] {
+  if (!items.length) return [];
+  const at = Date.now();
+  const entries: Entry[] = [];
+  items.forEach(({ food, grams }, index) => {
+    const gramsValue = Math.max(1, Math.round(grams));
+    entries.push({
+      id: uid(),
+      date,
+      meal,
+      name: food.name,
+      foodId: food.id,
+      grams: gramsValue,
+      at: at + index,
+      ...scaleFood(food, gramsValue),
+    });
+    state.portions[food.id] = gramsValue;
+  });
+  state.entries.push(...entries);
+  commit();
+  return entries;
+}
+
+/** Undo a batch without disturbing any rows that were already in the diary. */
+export function removeEntries(ids: string[]): number {
+  const wanted = new Set(ids);
+  if (!wanted.size) return 0;
+  const before = state.entries.length;
+  state.entries = state.entries.filter((entry) => !wanted.has(entry.id));
+  const removed = before - state.entries.length;
+  if (removed) commit();
+  return removed;
 }
 
 export function weightsSorted(): WeightLog[] {
@@ -504,16 +1458,204 @@ export function latestWeight(): WeightLog | undefined {
   return sorted[sorted.length - 1];
 }
 
+/** The portion a food was last logged at, or its default serving. */
+export function portionFor(food: Food): number {
+  const saved = state.portions[food.id];
+  return saved && saved > 0 ? saved : food.sg;
+}
+
+/**
+ * The foods most often logged into this meal, in one-tap order. Only foods
+ * that still resolve are returned, and only from real repeats: a new diary has
+ * no "usual" yet.
+ */
+export function usualFoods(meal: Meal, limit = 5): Array<{ food: Food; grams: number; kcal: number }> {
+  const usage = new Map<string, { count: number; at: number }>();
+  for (const entry of state.entries) {
+    if (!entry.foodId || entry.meal !== meal) continue;
+    const current = usage.get(entry.foodId);
+    if (current) {
+      current.count += 1;
+      current.at = Math.max(current.at, entry.at);
+    } else {
+      usage.set(entry.foodId, { count: 1, at: entry.at });
+    }
+  }
+  const out: Array<{ food: Food; grams: number; kcal: number }> = [];
+  const ranked = [...usage.entries()].sort((a, b) => b[1].count - a[1].count || b[1].at - a[1].at);
+  for (const [foodId] of ranked) {
+    if (out.length >= limit) break;
+    const food = findFood(foodId);
+    if (!food) continue;
+    const grams = portionFor(food);
+    out.push({ food, grams, kcal: scaleFood(food, grams).kcal });
+  }
+  return out;
+}
+
+/** Rolling seven-day balance, used when the weekly budget is on. */
+export function weeklyBudget(date = todayKey()): {
+  start: string;
+  end: string;
+  target: number;
+  consumed: number;
+  balance: number;
+} {
+  const kcalByDay = new Map<string, number>();
+  for (const entry of state.entries) {
+    kcalByDay.set(entry.date, (kcalByDay.get(entry.date) ?? 0) + entry.kcal);
+  }
+  // The daily budget credits training, so the weekly target must too.
+  let trainingCredit = 0;
+  if (state.settings.habits.exerciseCredit) {
+    const start = addDays(date, -6);
+    for (let offset = 0; offset < 7; offset++) trainingCredit += burnedFor(addDays(start, offset));
+  }
+  return weekBalance(kcalByDay, date, targets().kcal, trainingCredit);
+}
+
+export interface MicroTotals extends Required<Micro> {
+  /** Entries carrying at least one micro value. */
+  known: number;
+  /** All entries on the day. */
+  total: number;
+  /** Whether this day has at least one known value for each nutrient. */
+  sugarDays: number;
+  satFatDays: number;
+  sodiumDays: number;
+}
+
+/** Sum the optional micros, keeping coverage visible instead of faking zeroes. */
+export function microsFor(date: string): MicroTotals {
+  let sugar = 0;
+  let satFat = 0;
+  let sodium = 0;
+  let known = 0;
+  let total = 0;
+  let sugarKnown = false;
+  let satFatKnown = false;
+  let sodiumKnown = false;
+  for (const entry of state.entries) {
+    if (entry.date !== date) continue;
+    total++;
+    let has = false;
+    if (entry.sugar !== undefined) {
+      sugar += entry.sugar;
+      has = true;
+      sugarKnown = true;
+    }
+    if (entry.satFat !== undefined) {
+      satFat += entry.satFat;
+      has = true;
+      satFatKnown = true;
+    }
+    if (entry.sodium !== undefined) {
+      sodium += entry.sodium;
+      has = true;
+      sodiumKnown = true;
+    }
+    if (has) known++;
+  }
+  return {
+    sugar: Math.round(sugar * 10) / 10,
+    satFat: Math.round(satFat * 10) / 10,
+    sodium: Math.round(sodium),
+    known,
+    total,
+    sugarDays: sugarKnown ? 1 : 0,
+    satFatDays: satFatKnown ? 1 : 0,
+    sodiumDays: sodiumKnown ? 1 : 0,
+  };
+}
+
+/* ----------------------------------------------------------------- plates */
+
+export function platesSorted(): Plate[] {
+  return [...state.plates].sort((a, b) => b.at - a.at);
+}
+
+/** Freeze a meal or day into a named plate; nothing re-reads a later edit. */
+export function savePlate(name: string, source: Entry[]): Plate | null {
+  if (!source.length) return null;
+  const now = Date.now();
+  const plate: Plate = {
+    id: uid(),
+    name: name.trim().slice(0, 80) || 'My plate',
+    items: source.map((entry) => ({
+      name: entry.name,
+      foodId: entry.foodId,
+      grams: entry.grams,
+      kcal: entry.kcal,
+      p: entry.p,
+      c: entry.c,
+      f: entry.f,
+      fiber: entry.fiber,
+      sugar: entry.sugar,
+      satFat: entry.satFat,
+      sodium: entry.sodium,
+    })),
+    createdAt: now,
+    at: now,
+  };
+  state.plates.push(plate);
+  commit();
+  return plate;
+}
+
+export function removePlate(id: string): void {
+  const before = state.plates.length;
+  state.plates = state.plates.filter((plate) => plate.id !== id);
+  if (state.plates.length !== before) commit();
+}
+
+/** Log a plate's saved snapshot into any meal, in one action. */
+export function logPlate(id: string, date: string, meal: Meal): Entry[] {
+  const plate = state.plates.find((item) => item.id === id);
+  if (!plate) return [];
+  const at = Date.now();
+  const entries: Entry[] = plate.items.map((item, index) => ({
+    id: uid(),
+    date,
+    meal,
+    name: item.name,
+    foodId: item.foodId,
+    grams: item.grams,
+    kcal: item.kcal,
+    p: item.p,
+    c: item.c,
+    f: item.f,
+    fiber: item.fiber,
+    sugar: item.sugar,
+    satFat: item.satFat,
+    sodium: item.sodium,
+    at: at + index,
+  }));
+  state.entries.push(...entries);
+  commit();
+  return entries;
+}
+
+/** Record that the diary has been exported, so the backup nudge can clear. */
+export function markExported(): void {
+  state.lastExportAt = Date.now();
+  commit();
+}
+
 /** Weight change across the last 7 days of logs. */
 export function weeklyWeightChange(): number | null {
   const sorted = weightsSorted();
   if (sorted.length < 2) return null;
   const latest = sorted[sorted.length - 1];
+  // An old pair of weigh-ins is history, not a current weekly trend.
+  if (latest.date < addDays(todayKey(), -14)) return null;
   const cutoff = addDays(latest.date, -7);
   let earliest: WeightLog | null = null;
   for (const log of sorted) if (log.date >= cutoff && log.date < latest.date) earliest = log;
   if (!earliest) return null;
-  return latest.kg - earliest.kg;
+  // The card says "/ week", so normalise short gaps instead of reporting the
+  // raw change (two days of movement is not a weekly rate).
+  const days = Math.max(1, daysBetween(earliest.date, latest.date));
+  return ((latest.kg - earliest.kg) / days) * 7;
 }
 
 let boostsCache: Map<string, number> | null = null;
@@ -627,17 +1769,20 @@ export function addEntryFromFood(
   meal: Meal
 ): Entry {
   const macros = scaleFood(food, gramsValue);
+  const grams = Math.round(gramsValue);
   const entry: Entry = {
     id: uid(),
     date,
     meal,
     name: food.name,
     foodId: food.id,
-    grams: Math.round(gramsValue),
+    grams,
     at: Date.now(),
     ...macros,
   };
   state.entries.push(entry);
+  // Remember the portion so the next log of this food starts there.
+  state.portions[food.id] = grams;
   commit();
   return entry;
 }
@@ -665,8 +1810,9 @@ export function addQuickEntry(
   state.entries.push(entry);
   if (saveAsFood) {
     addCustomFood({ ...input, name, fiber: 0 });
+  } else {
+    commit();
   }
-  commit();
 }
 
 export function updateEntry(id: string, patch: Partial<Pick<Entry, 'meal' | 'grams' | 'name' | 'kcal'>>): void {
@@ -688,8 +1834,13 @@ export function updateEntry(id: string, patch: Partial<Pick<Entry, 'meal' | 'gra
       entry.c = scaled.c;
       entry.f = scaled.f;
       entry.fiber = scaled.fiber;
+      entry.sugar = scaled.sugar;
+      entry.satFat = scaled.satFat;
+      entry.sodium = scaled.sodium;
     }
     entry.grams = grams;
+    // The last portion the user chose is the next default, edits included.
+    if (entry.foodId) state.portions[entry.foodId] = grams;
   }
   commit();
 }
@@ -719,15 +1870,43 @@ export function setWeight(date: string, kgValue: number): void {
   const value = Math.round(kgValue * 10) / 10;
   if (!Number.isFinite(value) || value <= 0) return;
   const existing = state.weights.find((log) => log.date === date);
-  if (existing) existing.kg = value;
-  else state.weights.push({ date, kg: value });
+  if (existing) {
+    if (existing.profileBefore === undefined) {
+      existing.profileBefore = state.settings.profile.weightKg;
+    }
+    existing.kg = value;
+  } else {
+    // Keep the profile weight from before weigh-ins existed. Deleting the
+    // latest log can then restore targets instead of leaving them stale.
+    state.weights.push({
+      date,
+      kg: value,
+      profileBefore: state.settings.profile.weightKg,
+    });
+  }
   const latest = latestWeight();
   if (latest && date >= latest.date) state.settings.profile.weightKg = value;
   commit();
 }
 
 export function removeWeight(date: string): void {
+  const latest = latestWeight();
+  const removed = state.weights.find((log) => log.date === date);
+  if (!removed) return;
+  const wasLatest = latest?.date === date;
   state.weights = state.weights.filter((log) => log.date !== date);
+  if (wasLatest) {
+    // Only follow the weight history if the profile was still tracking it;
+    // a later manual profile edit must not be overwritten by a deletion.
+    const profileTracksLog = Math.abs(state.settings.profile.weightKg - removed.kg) < 0.05;
+    if (profileTracksLog) {
+      const next = latestWeight();
+      if (next) state.settings.profile.weightKg = next.kg;
+      else if (removed.profileBefore !== undefined) {
+        state.settings.profile.weightKg = removed.profileBefore;
+      }
+    }
+  }
   commit();
 }
 
@@ -738,14 +1917,26 @@ export function toggleFavorite(foodId: string): boolean {
   return !has;
 }
 
-export function addCustomFood(input: {
+export interface CustomFoodInput {
   name: string;
   kcal: number;
   p: number;
   c: number;
   f: number;
   fiber: number;
-}): Food {
+  sugar?: number;
+  satFat?: number;
+  sodium?: number;
+  sg?: number;
+  sl?: string;
+}
+
+export function addCustomFood(input: CustomFoodInput): Food {
+  const micro = {
+    ...(Number.isFinite(input.sugar) && (input.sugar ?? 0) > 0 ? { sugar: Math.max(0, input.sugar!) } : {}),
+    ...(Number.isFinite(input.satFat) && (input.satFat ?? 0) > 0 ? { satFat: Math.max(0, input.satFat!) } : {}),
+    ...(Number.isFinite(input.sodium) && (input.sodium ?? 0) > 0 ? { sodium: Math.max(0, input.sodium!) } : {}),
+  };
   const food: Food = {
     id: `custom-${uid()}`,
     name: input.name.trim() || 'My food',
@@ -754,13 +1945,72 @@ export function addCustomFood(input: {
     c: Math.max(0, input.c),
     f: Math.max(0, input.f),
     fiber: Math.max(0, input.fiber),
-    sg: 100,
-    sl: '100 g',
+    ...micro,
+    sg: Math.max(1, Math.min(5_000, Math.round(input.sg ?? 100))),
+    sl: input.sl?.trim().slice(0, 40) || '100 g',
     cat: 'snacks',
   };
   state.customFoods.push(food);
   invalidateFoods();
+  commit();
   return food;
+}
+
+export function updateCustomFood(id: string, input: CustomFoodInput): Food | null {
+  const food = state.customFoods.find((item) => item.id === id);
+  if (!food) return null;
+  food.name = input.name.trim().slice(0, 80) || 'My food';
+  food.kcal = Math.max(0, Math.min(10_000, input.kcal));
+  food.p = Math.max(0, Math.min(1_000, input.p));
+  food.c = Math.max(0, Math.min(1_000, input.c));
+  food.f = Math.max(0, Math.min(1_000, input.f));
+  food.fiber = Math.max(0, Math.min(1_000, input.fiber));
+  const micro: Micro = {};
+  if (Number.isFinite(input.sugar) && (input.sugar ?? 0) > 0) micro.sugar = Math.max(0, input.sugar!);
+  if (Number.isFinite(input.satFat) && (input.satFat ?? 0) > 0) micro.satFat = Math.max(0, input.satFat!);
+  if (Number.isFinite(input.sodium) && (input.sodium ?? 0) > 0) micro.sodium = Math.max(0, input.sodium!);
+  food.sugar = micro.sugar;
+  food.satFat = micro.satFat;
+  food.sodium = micro.sodium;
+  food.sg = Math.max(1, Math.min(5_000, Math.round(input.sg ?? 100)));
+  food.sl = input.sl?.trim().slice(0, 40) || '100 g';
+  invalidateFoods();
+  commit();
+  return food;
+}
+
+/** Removing a food used by a recipe would silently change that recipe, so refuse. */
+export function removeCustomFood(id: string): { ok: boolean; usedBy: number } {
+  const usedBy = state.recipes.filter((recipe) =>
+    recipe.ingredients.some((item) => item.foodId === id)
+  ).length;
+  if (usedBy) return { ok: false, usedBy };
+  const before = state.customFoods.length;
+  state.customFoods = state.customFoods.filter((food) => food.id !== id);
+  if (state.customFoods.length === before) return { ok: false, usedBy: 0 };
+  state.favorites = state.favorites.filter((foodId) => foodId !== id);
+  state.barcodes = state.barcodes.filter((link) => link.foodId !== id);
+  invalidateFoods();
+  commit();
+  return { ok: true, usedBy: 0 };
+}
+
+export function updateHabits(patch: Partial<Habits>): void {
+  if (typeof patch.waterMl === 'number') {
+    state.settings.habits.waterMl = Math.max(500, Math.min(6_000, Math.round(patch.waterMl)));
+  }
+  if (typeof patch.fastHours === 'number') {
+    state.settings.habits.fastHours = Math.max(10, Math.min(48, Math.round(patch.fastHours)));
+  }
+  if (typeof patch.netCarbs === 'boolean') state.settings.habits.netCarbs = patch.netCarbs;
+  if (typeof patch.exerciseCredit === 'boolean') {
+    state.settings.habits.exerciseCredit = patch.exerciseCredit;
+  }
+  if (patch.mealSplit) state.settings.habits.mealSplit = normalizeMealSplit(patch.mealSplit);
+  if (patch.budgetMode === 'daily' || patch.budgetMode === 'weekly') {
+    state.settings.habits.budgetMode = patch.budgetMode;
+  }
+  commit({ silent: true });
 }
 
 export function updateProfile(patch: Partial<Profile>, silent = false): void {
@@ -794,9 +2044,23 @@ export function importState(raw: unknown): void {
 
 /** Clear the diary only. Custom foods, recipes, favourites and targets stay. */
 export function clearEntries(): void {
+  // If the current profile weight came from the latest weigh-in, put back the
+  // weight that existed before the diary's weight history.
+  const latest = latestWeight();
+  if (latest && Math.abs(state.settings.profile.weightKg - latest.kg) < 0.05) {
+    const first = [...state.weights].sort((a, b) => a.date.localeCompare(b.date))[0];
+    if (first?.profileBefore !== undefined) state.settings.profile.weightKg = first.profileBefore;
+  }
   state.entries = [];
   state.workouts = [];
   state.weights = [];
+  state.water = [];
+  state.fasts = [];
+  state.strength = [];
+  state.measurements = [];
+  state.vitals = [];
+  state.notes = [];
+  state.plan = [];
   commit();
 }
 
@@ -807,6 +2071,11 @@ export function loadSampleDay(date: string): void {
   state.entries = state.entries.filter((entry) => entry.date !== date);
   state.workouts = state.workouts.filter((workout) => workout.date !== date);
   state.weights = state.weights.filter((log) => log.date !== date);
+  state.water = state.water.filter((log) => log.date !== date);
+  state.strength = state.strength.filter((session) => session.date !== date);
+  state.measurements = state.measurements.filter((log) => log.date !== date);
+  state.vitals = state.vitals.filter((log) => log.date !== date);
+  state.notes = state.notes.filter((note) => note.date !== date);
 
   const foods: [string, number, Meal][] = [
     ['oats-dry', 60, 'breakfast'],
@@ -847,7 +2116,250 @@ export function loadSampleDay(date: string): void {
     minutes: 35,
     kcal: 412,
   });
-  state.weights.push({ date, kg: state.settings.profile.weightKg });
+  state.water.push({ date, ml: 2_000 });
+  state.strength.push({
+    id: uid(),
+    date,
+    name: 'Lower strength',
+    minutes: 45,
+    kcal: exerciseBurn(3.5, state.settings.profile.weightKg, 45),
+    exercises: [
+      {
+        id: 'back-squat',
+        name: 'Back squat',
+        sets: [
+          { reps: 8, kg: 70 },
+          { reps: 8, kg: 80 },
+          { reps: 6, kg: 85 },
+        ],
+      },
+      {
+        id: 'romanian-deadlift',
+        name: 'Romanian deadlift',
+        sets: [
+          { reps: 10, kg: 60 },
+          { reps: 10, kg: 65 },
+        ],
+      },
+    ],
+    at: Date.now(),
+  });
+  state.measurements.push({ date, waist: 82, chest: 100, arm: 34, thigh: 56 });
+  state.vitals.push({ date, bodyFat: 18.4, restingHr: 58, systolic: 118, diastolic: 76, sleepHours: 7.5 });
+  state.notes.push({ date, text: 'Sample day: steady energy, good session.', at: Date.now() });
+  state.weights.push({
+    date,
+    kg: state.settings.profile.weightKg,
+    profileBefore: state.settings.profile.weightKg,
+  });
   commit();
+}
+
+/* ------------------------------------------------------------- merge import */
+
+export interface MergeCounts {
+  /** New food entries. */
+  added: number;
+  /** Food entries replaced because the imported snapshot was newer. */
+  updated: number;
+  /** Food entries already present and at least as new. */
+  skipped: number;
+  /** Other records (weigh-ins, training, notes, custom foods, plates) added. */
+  other: number;
+}
+
+/**
+ * Merge a backup into the diary instead of replacing it. Food entries conflict
+ * by id and the newest `at` wins; every other collection dedupes by its own
+ * natural key. Settings, profile and targets always stay local.
+ */
+export function mergeState(raw: unknown, dryRun = false): MergeCounts {
+  const incoming = migrate(raw);
+
+  const entries = [...state.entries];
+  const entryIndex = new Map(entries.map((entry, index) => [entry.id, index]));
+  let added = 0;
+  let updated = 0;
+  let skipped = 0;
+  for (const entry of incoming.entries) {
+    const index = entryIndex.get(entry.id);
+    if (index === undefined) {
+      entryIndex.set(entry.id, entries.length);
+      entries.push(entry);
+      added++;
+    } else if (entry.at > entries[index].at) {
+      entries[index] = entry;
+      updated++;
+    } else {
+      skipped++;
+    }
+  }
+
+  let other = 0;
+  const workouts = [...state.workouts];
+  const workoutIds = new Set(workouts.map((item) => item.id));
+  for (const item of incoming.workouts) {
+    if (workoutIds.has(item.id)) continue;
+    workoutIds.add(item.id);
+    workouts.push(item);
+    other++;
+  }
+
+  const strength = [...state.strength];
+  const strengthIds = new Set(strength.map((item) => item.id));
+  for (const item of incoming.strength) {
+    if (strengthIds.has(item.id)) continue;
+    strengthIds.add(item.id);
+    strength.push(item);
+    other++;
+  }
+
+  const fasts = [...state.fasts];
+  const fastIds = new Set(fasts.map((item) => item.id));
+  for (const item of incoming.fasts) {
+    if (fastIds.has(item.id)) continue;
+    fastIds.add(item.id);
+    fasts.push(item);
+    other++;
+  }
+
+  const weights = [...state.weights];
+  const weightDates = new Set(weights.map((item) => item.date));
+  for (const item of incoming.weights) {
+    if (weightDates.has(item.date)) continue;
+    weightDates.add(item.date);
+    weights.push(item);
+    other++;
+  }
+
+  const water = [...state.water];
+  const waterDates = new Set(water.map((item) => item.date));
+  for (const item of incoming.water) {
+    if (waterDates.has(item.date)) continue;
+    waterDates.add(item.date);
+    water.push(item);
+    other++;
+  }
+
+  const measurements = [...state.measurements];
+  const measurementDates = new Set(measurements.map((item) => item.date));
+  for (const item of incoming.measurements) {
+    if (measurementDates.has(item.date)) continue;
+    measurementDates.add(item.date);
+    measurements.push(item);
+    other++;
+  }
+
+  const vitals = [...state.vitals];
+  const vitalDates = new Set(vitals.map((item) => item.date));
+  for (const item of incoming.vitals) {
+    if (vitalDates.has(item.date)) continue;
+    vitalDates.add(item.date);
+    vitals.push(item);
+    other++;
+  }
+
+  const notes = [...state.notes];
+  const noteIndex = new Map(notes.map((note, index) => [note.date, index]));
+  for (const note of incoming.notes) {
+    const index = noteIndex.get(note.date);
+    if (index === undefined) {
+      noteIndex.set(note.date, notes.length);
+      notes.push(note);
+      other++;
+    } else if (note.at > notes[index].at) {
+      notes[index] = note;
+      other++;
+    }
+  }
+
+  const customFoods = [...state.customFoods];
+  const customIds = new Set(customFoods.map((food) => food.id));
+  for (const food of incoming.customFoods) {
+    if (customIds.has(food.id)) continue;
+    customIds.add(food.id);
+    customFoods.push(food);
+    other++;
+  }
+
+  const recipes = [...state.recipes];
+  const recipeIds = new Set(recipes.map((recipe) => recipe.id));
+  for (const recipe of incoming.recipes) {
+    if (recipeIds.has(recipe.id)) continue;
+    const resolvable = recipe.ingredients.every(
+      (item) => FOOD_BY_ID.has(item.foodId) || customIds.has(item.foodId)
+    );
+    if (!resolvable) continue;
+    recipeIds.add(recipe.id);
+    recipes.push(recipe);
+    other++;
+  }
+
+  const plan = [...state.plan];
+  const planIds = new Set(plan.map((item) => item.id));
+  for (const item of incoming.plan) {
+    if (planIds.has(item.id) || !recipeIds.has(item.recipeId)) continue;
+    planIds.add(item.id);
+    plan.push(item);
+    other++;
+  }
+
+  const barcodes = [...state.barcodes];
+  const barcodeIndex = new Map(barcodes.map((link, index) => [link.code, index]));
+  for (const link of incoming.barcodes) {
+    if (!FOOD_BY_ID.has(link.foodId) && !customIds.has(link.foodId) && !recipeIds.has(link.foodId)) {
+      continue;
+    }
+    const index = barcodeIndex.get(link.code);
+    if (index === undefined) {
+      barcodeIndex.set(link.code, barcodes.length);
+      barcodes.push(link);
+      other++;
+    } else if (link.at > barcodes[index].at) {
+      barcodes[index] = link;
+      other++;
+    }
+  }
+
+  const plates = [...state.plates];
+  const plateIds = new Set(plates.map((plate) => plate.id));
+  for (const plate of incoming.plates) {
+    if (plateIds.has(plate.id)) continue;
+    plateIds.add(plate.id);
+    plates.push(plate);
+    other++;
+  }
+
+  const favorites = [...new Set([...state.favorites, ...incoming.favorites])];
+  const portions = { ...incoming.portions, ...state.portions };
+  const lastExportAt = Math.max(state.lastExportAt, incoming.lastExportAt);
+
+  if (dryRun) return { added, updated, skipped, other };
+
+  state.entries = entries;
+  state.workouts = workouts;
+  state.strength = strength;
+  state.fasts = fasts;
+  state.weights = weights;
+  state.water = water;
+  state.measurements = measurements;
+  state.vitals = vitals;
+  state.notes = notes;
+  state.customFoods = customFoods;
+  state.recipes = recipes;
+  state.plan = plan;
+  state.barcodes = barcodes;
+  state.plates = plates;
+  state.favorites = favorites;
+  state.portions = portions;
+  state.lastExportAt = lastExportAt;
+  invalidateFoods();
+  commit();
+  return { added, updated, skipped, other };
+}
+
+/** Counts only, for the confirmation sheet before anything is written. */
+export function previewMerge(raw: unknown): MergeCounts {
+  return mergeState(raw, true);
 }
 

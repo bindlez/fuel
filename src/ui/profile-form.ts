@@ -62,6 +62,10 @@ export function mountProfileForm(host: HTMLElement, onChange: () => void): void 
           <span class="field__label">Weight</span>
           <span class="field__wrap"><input class="field__input" name="weight" type="number" inputmode="decimal" min="30" max="400" step="0.1" value="${unitValue(profile.weightKg, profile.units)}" /><i class="field__unit">${imperial ? 'lb' : 'kg'}</i></span>
         </label>
+        <label class="field">
+          <span class="field__label">Goal weight</span>
+          <span class="field__wrap"><input class="field__input" name="goal" type="number" inputmode="decimal" min="${imperial ? 66 : 30}" max="${imperial ? 880 : 400}" step="0.1" value="${profile.goalWeightKg !== undefined ? unitValue(profile.goalWeightKg, profile.units) : ''}" placeholder="optional" /><i class="field__unit">${imperial ? 'lb' : 'kg'}</i></span>
+        </label>
       </div>
 
       <div class="pf__row">
@@ -147,6 +151,22 @@ export function mountProfileForm(host: HTMLElement, onChange: () => void): void 
     }
   });
 
+  q<HTMLInputElement>('input[name="goal"]')?.addEventListener('input', (event) => {
+    const raw = (event.target as HTMLInputElement).value.trim();
+    if (!raw) {
+      updateProfile({ goalWeightKg: undefined }, true);
+      onChange();
+      return;
+    }
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value <= 0) return;
+    const kgValue = imperial ? lbToKg(value) : value;
+    if (kgValue >= 30 && kgValue <= 400) {
+      updateProfile({ goalWeightKg: Math.round(kgValue * 10) / 10 }, true);
+      onChange();
+    }
+  });
+
   q<HTMLSelectElement>('select[name="activity"]')?.addEventListener('change', (event) => {
     updateProfile({ activity: (event.target as HTMLSelectElement).value as ActivityKey }, true);
     onChange();
@@ -194,6 +214,7 @@ export function mountProfileForm(host: HTMLElement, onChange: () => void): void 
 export function targetsMarkup(): string {
   const t = targets();
   const profile = getState().settings.profile;
+  const netCarbs = getState().settings.habits.netCarbs;
   const bmiValue = bmi(profile);
   const rateLine =
     profile.goal === 'maintain'
@@ -208,7 +229,7 @@ export function targetsMarkup(): string {
       </div>
       <dl class="target-preview__list">
         <div><dt>Protein</dt><dd>${t.protein} g</dd></div>
-        <div><dt>Carbs</dt><dd>${t.carbs} g</dd></div>
+        <div><dt>${netCarbs ? 'Net carbs' : 'Carbs'}</dt><dd>${netCarbs ? Math.max(0, t.carbs - t.fiber) : t.carbs} g</dd></div>
         <div><dt>Fat</dt><dd>${t.fat} g</dd></div>
         <div><dt>Fibre</dt><dd>${t.fiber} g</dd></div>
       </dl>
@@ -218,7 +239,7 @@ export function targetsMarkup(): string {
       </p>
       <p class="fine fine--dim">
         Mifflin–St Jeor, ${ACTIVITY_LABEL[profile.activity].split(' — ')[0].toLowerCase()} activity,
-        protein ${profile.goal === 'lose' ? '2.0' : '1.8'} g/kg, fat ≥ 0.7 g/kg.
+        protein ${profile.goal === 'lose' ? '2.0' : '1.8'} g/kg, fat ≥ 0.7 g/kg${netCarbs ? ', carbs net of fibre' : ''}.
       </p>
     </div>`;
 }

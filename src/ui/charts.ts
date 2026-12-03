@@ -56,6 +56,35 @@ const MUTED = '#6f787f';
 const TEXT = '#939ba3';
 const FONT = '10px ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif';
 
+/** Read the live palette so the canvas follows the light theme too. */
+function palette() {
+  const root = getComputedStyle(document.documentElement);
+  const read = (name: string, fallback: string): string =>
+    root.getPropertyValue(name).trim() || fallback;
+  const light =
+    document.documentElement.getAttribute('data-theme') === 'light' ||
+    (!document.documentElement.hasAttribute('data-theme') &&
+      window.matchMedia('(prefers-color-scheme: light)').matches);
+  return {
+    lime: read('--lime', LIME),
+    amber: read('--amber', AMBER),
+    track: read('--line', TRACK),
+    muted: read('--dim', MUTED),
+    text: read('--muted', TEXT),
+    dotBg: read('--surface', '#0b0d0f'),
+    grid: light ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.055)',
+    rule: light ? 'rgba(0,0,0,0.42)' : 'rgba(244,246,248,0.5)',
+  };
+}
+
+/** #rrggbb → rgba() for a canvas gradient. */
+function withAlpha(hex: string, alpha: number): string {
+  const match = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!match) return `rgba(198,242,78,${alpha})`;
+  const value = parseInt(match[1], 16);
+  return `rgba(${(value >> 16) & 255},${(value >> 8) & 255},${value & 255},${alpha})`;
+}
+
 function roundTop(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   const radius = Math.min(r, w / 2, h);
   ctx.beginPath();
@@ -80,6 +109,7 @@ export interface EnergyPoint {
 
 export function energyChart(canvas: HTMLCanvasElement, points: EnergyPoint[], target: number): void {
   chart(canvas, (ctx, width, height) => {
+    const colors = palette();
     const top = 20;
     const bottom = height - 4;
     const max = Math.max(target * 1.25, ...points.map((p) => p.value), 1);
@@ -87,7 +117,7 @@ export function energyChart(canvas: HTMLCanvasElement, points: EnergyPoint[], ta
     const tallest = (v: number) => Math.max(1, (v / max) * usable);
 
     // grid
-    ctx.strokeStyle = 'rgba(255,255,255,0.055)';
+    ctx.strokeStyle = colors.grid;
     ctx.lineWidth = 1;
     for (let i = 0; i <= 2; i++) {
       const y = Math.round(top + (usable / 2) * i) + 0.5;
@@ -104,14 +134,14 @@ export function energyChart(canvas: HTMLCanvasElement, points: EnergyPoint[], ta
     points.forEach((point, index) => {
       const x = index * (barWidth + gap);
       if (!point.logged) {
-        ctx.fillStyle = TRACK;
+        ctx.fillStyle = colors.track;
         ctx.globalAlpha = 0.55;
         roundTop(ctx, x, bottom - 2, barWidth, 2, 1);
         ctx.globalAlpha = 1;
         return;
       }
       const h = tallest(point.value);
-      ctx.fillStyle = point.value > target * 1.1 ? AMBER : LIME;
+      ctx.fillStyle = point.value > target * 1.1 ? colors.amber : colors.lime;
       ctx.globalAlpha = index === n - 1 ? 1 : 0.82;
       roundTop(ctx, x, bottom - h, barWidth, h, Math.min(3, barWidth / 2));
       ctx.globalAlpha = 1;
@@ -119,7 +149,7 @@ export function energyChart(canvas: HTMLCanvasElement, points: EnergyPoint[], ta
 
     // target line
     const targetY = Math.round(bottom - tallest(target)) + 0.5;
-    ctx.strokeStyle = 'rgba(244,246,248,0.5)';
+    ctx.strokeStyle = colors.rule;
     ctx.setLineDash([3, 4]);
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -129,7 +159,7 @@ export function energyChart(canvas: HTMLCanvasElement, points: EnergyPoint[], ta
     ctx.setLineDash([]);
 
     ctx.font = FONT;
-    ctx.fillStyle = TEXT;
+    ctx.fillStyle = colors.text;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'bottom';
     ctx.fillText(`${Math.round(target)} target`, width, targetY - 4);
@@ -144,6 +174,7 @@ export interface WeightPoint {
 export function weightChart(canvas: HTMLCanvasElement, points: WeightPoint[]): void {
   chart(canvas, (ctx, width, height) => {
     if (!points.length) return;
+    const colors = palette();
     const top = 14;
     const bottom = height - 14;
     const usable = bottom - top;
@@ -162,7 +193,7 @@ export function weightChart(canvas: HTMLCanvasElement, points: WeightPoint[]): v
     const py = (v: number) => bottom - ((v - min) / (max - min)) * usable;
 
     // grid
-    ctx.strokeStyle = 'rgba(255,255,255,0.055)';
+    ctx.strokeStyle = colors.grid;
     ctx.lineWidth = 1;
     for (let i = 0; i <= 2; i++) {
       const y = Math.round(top + (usable / 2) * i) + 0.5;
@@ -177,8 +208,8 @@ export function weightChart(canvas: HTMLCanvasElement, points: WeightPoint[]): v
 
     // area
     const gradient = ctx.createLinearGradient(0, top, 0, bottom);
-    gradient.addColorStop(0, 'rgba(198,242,78,0.22)');
-    gradient.addColorStop(1, 'rgba(198,242,78,0)');
+    gradient.addColorStop(0, withAlpha(colors.lime, 0.22));
+    gradient.addColorStop(1, withAlpha(colors.lime, 0));
     ctx.beginPath();
     ctx.moveTo(px(points[0].x), bottom);
     for (const point of points) ctx.lineTo(px(point.x), py(point.y));
@@ -195,7 +226,7 @@ export function weightChart(canvas: HTMLCanvasElement, points: WeightPoint[]): v
       if (index === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     });
-    ctx.strokeStyle = LIME;
+    ctx.strokeStyle = colors.lime;
     ctx.lineWidth = 2;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -203,7 +234,7 @@ export function weightChart(canvas: HTMLCanvasElement, points: WeightPoint[]): v
 
     // dots
     if (points.length <= 40) {
-      ctx.fillStyle = LIME;
+      ctx.fillStyle = colors.lime;
       for (const point of points) {
         ctx.beginPath();
         ctx.arc(px(point.x), py(point.y), 2.2, 0, Math.PI * 2);
@@ -213,13 +244,13 @@ export function weightChart(canvas: HTMLCanvasElement, points: WeightPoint[]): v
 
     ctx.beginPath();
     ctx.arc(lastX, lastY, 3.6, 0, Math.PI * 2);
-    ctx.fillStyle = '#0b0d0f';
+    ctx.fillStyle = colors.dotBg;
     ctx.fill();
-    ctx.strokeStyle = LIME;
+    ctx.strokeStyle = colors.lime;
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    ctx.fillStyle = MUTED;
+    ctx.fillStyle = colors.muted;
     ctx.font = FONT;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';

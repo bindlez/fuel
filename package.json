@@ -1,7 +1,7 @@
 {
   "name": "fuel",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
   "description": "Fuel — a local-first calorie and fitness tracker built to be instant.",
   "scripts": {
@@ -13,7 +13,11 @@
     "icons": "node scripts/make-icons.mjs"
   },
   "devDependencies": {
+    "happy-dom": "^21.0.4",
     "typescript": "^5.9.0",
     "vite": "^7.1.0"
+  },
+  "dependencies": {
+    "@zxing/browser": "^0.2.1"
   }
 }

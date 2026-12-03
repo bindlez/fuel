@@ -1,30 +1,53 @@
 import { todayKey } from '../lib/date';
-import { clearEntries, getState, importState, loadSampleDay, setManual, setManualTargets, targets } from '../lib/store';
-import { storageLabel } from '../lib/db';
+import {
+  clearEntries,
+  getState,
+  importState,
+  loadSampleDay,
+  mergeState,
+  previewMerge,
+  setManual,
+  setManualTargets,
+  targets,
+  updateHabits,
+} from '../lib/store';
+import { backupAge } from '../lib/backup';
+import { exportCsv, exportJson } from '../lib/export';
+import {
+  persistenceStatus,
+  requestPersistence,
+  storageLabel,
+  storageUsage,
+} from '../lib/db';
 import { perfSummary } from '../lib/perf';
 import { escapeHtml, kcal as fmtKcal } from '../lib/format';
 import { canInstall, isStandalone, promptInstall } from '../lib/install';
-import { confirmSheet, icon, toast } from '../ui/dom';
+import { confirmSheet, icon, openSheet, toast } from '../ui/dom';
+import { readTheme, setTheme, type ThemePreference } from '../lib/theme';
 import { mountProfileForm, targetsMarkup } from '../ui/profile-form';
+import { openFoodsSheet } from '../ui/sheets/foods';
 
-function exportData(): void {
-  const state = getState();
-  const payload = {
-    app: 'fuel',
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    state,
-  };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `fuel-${todayKey()}.json`;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-  toast('Data exported as JSON');
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1_000_000) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes < 1_000_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
+  return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
+}
+
+function backupLine(lastExportAt: number, entries: { date: string }[]): string {
+  const earliest = entries.length
+    ? entries.reduce((min, entry) => (entry.date < min ? entry.date : min), entries[0].date)
+    : null;
+  const age = backupAge(lastExportAt, earliest, Date.now());
+  if (!age) return 'No backup yet — this device is the only copy.';
+  if (age.since === 'export') {
+    return age.days === 0
+      ? 'Last backup today.'
+      : age.days === 1
+        ? 'Last backup yesterday.'
+        : `Last backup ${age.days} days ago.`;
+  }
+  return `Never backed up. Your diary started ${age.days} ${age.days === 1 ? 'day' : 'days'} ago and lives only on this device.`;
 }
 
 function importData(): void {
@@ -40,7 +63,7 @@ function importData(): void {
       return;
     }
     const reader = new FileReader();
-    reader.onload = async () => {
+    reader.onload = () => {
       input.remove();
       try {
         const parsed = JSON.parse(String(reader.result)) as { state?: unknown } | unknown;
@@ -52,15 +75,49 @@ function importData(): void {
         if (!payload || typeof payload !== 'object' || !Array.isArray(entries)) {
           throw new Error('not a Fuel export');
         }
-        const count = entries.length;
-        const ok = await confirmSheet({
-          title: 'Replace your data?',
-          body: `This file contains ${count} food ${count === 1 ? 'entry' : 'entries'}. Importing replaces everything currently stored on this device.`,
-          confirm: 'Import and replace',
+        const counts = previewMerge(payload);
+        const { panel, close } = openSheet({ label: 'Import a backup', className: 'sheet--confirm' });
+        panel.innerHTML = `
+          <header class="sheet__head">
+            <h2 class="sheet__title">Import this backup?</h2>
+            <button class="iconbtn" type="button" data-close aria-label="Close">${icon('close')}</button>
+          </header>
+          <div class="sheet__body">
+            <p class="sheet__copy">Merge keeps everything already on this device and adds what is missing. Food entries with the same id keep the newest copy.</p>
+            <ul class="import-counts">
+              <li><b>${counts.added}</b><span>new food ${counts.added === 1 ? 'entry' : 'entries'}</span></li>
+              <li><b>${counts.updated}</b><span>newer copies of existing entries</span></li>
+              <li><b>${counts.skipped}</b><span>already up to date</span></li>
+              <li><b>${counts.other}</b><span>other records (weigh-ins, water, training, notes, foods, plates)</span></li>
+            </ul>
+            <p class="fine fine--dim">Your profile, targets and appearance stay as they are on this device.</p>
+            <div class="row row--end">
+              <button class="btn btn--ghost" type="button" data-cancel>Cancel</button>
+              <button class="btn btn--ghost btn--danger-text" type="button" data-replace>Replace everything</button>
+              <button class="btn btn--primary" type="button" data-merge>Merge backup</button>
+            </div>
+          </div>`;
+        panel.querySelector('[data-cancel]')?.addEventListener('click', close);
+        panel.querySelector('[data-merge]')?.addEventListener('click', () => {
+          const result = mergeState(payload);
+          close();
+          toast(
+            `${result.added} added · ${result.updated} updated · ${result.skipped} already here`
+          );
         });
-        if (!ok) return;
-        importState(payload);
-        toast('Data imported');
+        panel.querySelector('[data-replace]')?.addEventListener('click', async () => {
+          close();
+          const count = entries.length;
+          const ok = await confirmSheet({
+            title: 'Replace your data?',
+            body: `This file contains ${count} food ${count === 1 ? 'entry' : 'entries'}. Replacing deletes everything currently stored on this device.`,
+            confirm: 'Import and replace',
+            danger: true,
+          });
+          if (!ok) return;
+          importState(payload);
+          toast('Data imported');
+        });
       } catch {
         toast('That file is not a Fuel export');
       }
@@ -78,14 +135,19 @@ export function renderSettings(host: HTMLElement): void {
   const firstRender = perf.readyMs ?? perf.loadMs;
   const entryCount = state.entries.length;
   const recipeCount = state.recipes.length;
+  const customCount = state.customFoods.length;
+  const habits = state.settings.habits;
   const installed = isStandalone();
   const installable = canInstall();
+  const backup = backupLine(state.lastExportAt, state.entries);
+  const theme = readTheme();
+  const splitTotal = habits.mealSplit.reduce((sum, value) => sum + value, 0);
 
   host.innerHTML = `
     <header class="head">
       <div class="head__line">
         <h1 class="head__title">Settings</h1>
-        <span class="chip chip--static">v1.0</span>
+        <span class="chip chip--static">v2.0</span>
       </div>
     </header>
 
@@ -103,10 +165,10 @@ export function renderSettings(host: HTMLElement): void {
           ? `<div class="pf__grid pf__grid--tight" id="manual-fields">
                <label class="field"><span class="field__label">Calories</span><input class="field__input" type="number" inputmode="numeric" min="800" max="6000" step="10" value="${current.kcal}" data-target="kcal" /></label>
                <label class="field"><span class="field__label">Protein g</span><input class="field__input" type="number" inputmode="numeric" min="0" max="400" step="1" value="${current.protein}" data-target="protein" /></label>
-               <label class="field"><span class="field__label">Carbs g</span><input class="field__input" type="number" inputmode="numeric" min="0" max="900" step="1" value="${current.carbs}" data-target="carbs" /></label>
+               <label class="field"><span class="field__label">Carbs total g</span><input class="field__input" type="number" inputmode="numeric" min="0" max="900" step="1" value="${current.carbs}" data-target="carbs" /></label>
                <label class="field"><span class="field__label">Fat g</span><input class="field__input" type="number" inputmode="numeric" min="0" max="300" step="1" value="${current.fat}" data-target="fat" /></label>
              </div>
-             <p class="fine fine--dim">Manual mode ignores your profile. Turn it off to go back to automatic targets.</p>`
+             <p class="fine fine--dim">Manual mode ignores your profile. Carbs are entered as total grams; net mode subtracts fibre only for display. Turn it off to go back to automatic targets.</p>`
           : ''
       }
       <p class="fine fine--dim">Targets are a starting point. Adjust from real weekly results, not daily noise.</p>
@@ -117,14 +179,72 @@ export function renderSettings(host: HTMLElement): void {
       <div id="profile-form"></div>
     </section>
 
+    <section class="card" aria-label="Daily habits">
+      <div class="card__head"><h2 class="card__title">Daily habits</h2><span class="card__meta">on-device only</span></div>
+      <div class="pf__grid pf__grid--tight">
+        <label class="field"><span class="field__label">Water target (ml)</span><input class="field__input" type="number" inputmode="numeric" min="500" max="6000" step="100" value="${habits.waterMl}" data-habit="waterMl" /></label>
+        <label class="field"><span class="field__label">Fasting goal (hours)</span><input class="field__input" type="number" inputmode="numeric" min="10" max="48" step="1" value="${habits.fastHours}" data-habit="fastHours" /></label>
+      </div>
+      <div class="prefs">
+        <label class="pref">
+          <span><b>Net carbs</b><small>Subtract fibre from carb totals and the carb target.</small></span>
+          <input type="checkbox" data-pref="netCarbs" ${habits.netCarbs ? 'checked' : ''} />
+        </label>
+        <label class="pref">
+          <span><b>Add exercise to budget</b><small>Credit cardio and strength burn to today's calorie allowance.</small></span>
+          <input type="checkbox" data-pref="exerciseCredit" ${habits.exerciseCredit ? 'checked' : ''} />
+        </label>
+      </div>
+      <p class="fine fine--dim">Sets the water bar, fasting quick-start and how Today counts carbs and training. Fasting is a timer, not a medical prescription.</p>
+    </section>
+
+    <section class="card" aria-label="Meals and budget">
+      <div class="card__head"><h2 class="card__title">Meals &amp; budget</h2><span class="card__meta">${splitTotal}%</span></div>
+      <div class="seg seg--wide seg--two" role="group" aria-label="Budget type">
+        <button class="seg__btn ${habits.budgetMode === 'daily' ? 'is-on' : ''}" type="button" data-budget="daily">Daily target</button>
+        <button class="seg__btn ${habits.budgetMode === 'weekly' ? 'is-on' : ''}" type="button" data-budget="weekly">Weekly budget</button>
+      </div>
+      <p class="fine fine--dim">${habits.budgetMode === 'weekly' ? `Today shows a rolling seven-day balance as well as the daily ring. The window is capped at seven days, so a deficit never rolls forward forever.${habits.exerciseCredit ? ' Training credit is included in the weekly target.' : ''}` : 'A daily target keeps the ring as the single measure. Switch to weekly to see a rolling seven-day balance.'}</p>
+      <p class="section-label">Calorie share by meal</p>
+      <div class="pf__grid pf__grid--tight split-grid">
+        ${['Breakfast', 'Lunch', 'Dinner', 'Snacks']
+          .map(
+            (label, index) => `<label class="field"><span class="field__label">${label} %</span><input class="field__input" type="number" inputmode="numeric" min="0" max="100" step="1" value="${habits.mealSplit[index]}" data-meal-share="${index}" /></label>`
+          )
+          .join('')}
+      </div>
+      <p class="fine ${splitTotal === 100 ? '' : 'fine--warn'}" id="split-total">Meal shares total ${splitTotal}%${splitTotal === 100 ? '' : ' — adjust to 100%'}.</p>
+      <p class="fine fine--dim">Each meal header compares its calories with its share of the budget. Meals are a guide, not a hard limit; the daily ring remains the total.</p>
+    </section>
+
+    <section class="card" aria-label="Appearance">
+      <div class="card__head"><h2 class="card__title">Appearance</h2><span class="card__meta">on this device</span></div>
+      <div class="seg seg--wide" role="group" aria-label="Theme">
+        ${(['system', 'dark', 'light'] as ThemePreference[])
+          .map(
+            (option) => `<button class="seg__btn ${theme === option ? 'is-on' : ''}" type="button" data-theme-pref="${option}">${option[0].toUpperCase()}${option.slice(1)}</button>`
+          )
+          .join('')}
+      </div>
+      <p class="fine fine--dim">System follows your device's light or dark preference. This is a display choice and is not stored in the diary.</p>
+    </section>
+
+    <section class="card" aria-label="My foods">
+      <div class="card__head"><h2 class="card__title">My foods</h2><span class="card__meta">${customCount} saved</span></div>
+      <p class="fine">Custom foods use your own serving size and stay searchable offline. Edit or remove them without touching logged history.</p>
+      <button class="btn btn--ghost btn--block" type="button" id="manage-foods">${icon('list', 16)} Manage custom foods</button>
+    </section>
+
     <section class="card" aria-label="Data">
       <div class="card__head"><h2 class="card__title">Data</h2><span class="card__meta">on this device only</span></div>
       <div class="settings-actions">
         <button class="btn btn--ghost" type="button" id="export">${icon('download', 16)} Export JSON</button>
-        <button class="btn btn--ghost" type="button" id="import">${icon('upload', 16)} Import</button>
+        <button class="btn btn--ghost" type="button" id="export-csv">${icon('download', 16)} Export CSV</button>
+        <button class="btn btn--ghost" type="button" id="import">${icon('upload', 16)} Import backup</button>
         <button class="btn btn--ghost" type="button" id="sample">Load sample day</button>
         <button class="btn btn--ghost btn--danger-text" type="button" id="erase">${icon('trash', 16)} Erase entries</button>
       </div>
+      <p class="fine ${state.lastExportAt ? '' : 'fine--warn'}">${escapeHtml(backup)}</p>
       <p class="fine fine--dim">
         No account exists, so this file is your backup and your portability. Import it on any
         device to pick up where you left off.
@@ -152,6 +272,8 @@ export function renderSettings(host: HTMLElement): void {
         <div><dt>Search engine (median)</dt><dd>${perf.search === null ? 'not run yet' : `${perf.search.toFixed(2)} ms`}${perf.searchSamples ? `<i> ${perf.searchSamples} ${perf.searchSamples === 1 ? 'sample' : 'samples'}</i>` : ''}</dd></div>
         <div><dt>Log → DOM (median)</dt><dd>${perf.log === null ? 'not run yet' : `${perf.log.toFixed(2)} ms`}${perf.logSamples ? `<i> ${perf.logSamples} ${perf.logSamples === 1 ? 'sample' : 'samples'}</i>` : ''}</dd></div>
         <div><dt>Storage</dt><dd>${escapeHtml(storageLabel())}</dd></div>
+        <div><dt>Storage used</dt><dd id="storage-used">…</dd></div>
+        <div><dt>Eviction protection</dt><dd id="storage-persist">…</dd></div>
         <div><dt>Network requests</dt><dd>0</dd></div>
       </dl>
       <p class="fine fine--dim">
@@ -160,7 +282,7 @@ export function renderSettings(host: HTMLElement): void {
       </p>
     </section>
 
-    <p class="fine fine--dim page-note">Fuel v1.0 · ${entryCount} ${entryCount === 1 ? 'entry' : 'entries'} · ${recipeCount} ${recipeCount === 1 ? 'recipe' : 'recipes'} stored</p>`;
+    <p class="fine fine--dim page-note">Fuel v2.0 · ${entryCount} ${entryCount === 1 ? 'entry' : 'entries'} · ${recipeCount} ${recipeCount === 1 ? 'recipe' : 'recipes'} · ${customCount} custom ${customCount === 1 ? 'food' : 'foods'} stored</p>`;
 
   const summaryHost = host.querySelector<HTMLElement>('#targets-summary');
   const refreshSummary = () => {
@@ -191,19 +313,95 @@ export function renderSettings(host: HTMLElement): void {
     });
   });
 
-  host.querySelector('#export')?.addEventListener('click', exportData);
+  host.querySelector('#export')?.addEventListener('click', () => {
+    exportJson();
+    toast('Backup saved as JSON');
+  });
+  host.querySelector('#export-csv')?.addEventListener('click', () => {
+    exportCsv();
+    toast('CSV exported');
+  });
   host.querySelector('#import')?.addEventListener('click', importData);
+  host.querySelector('#manage-foods')?.addEventListener('click', openFoodsSheet);
+
+  host.querySelectorAll<HTMLInputElement>('[data-habit]').forEach((input) => {
+    input.addEventListener('change', () => {
+      const key = input.dataset.habit as 'waterMl' | 'fastHours';
+      const value = Number(input.value);
+      if (!Number.isFinite(value)) return;
+      updateHabits({ [key]: value });
+      input.value = String(getState().settings.habits[key]);
+      toast('Habit target updated');
+    });
+  });
+
+  host.querySelectorAll<HTMLButtonElement>('[data-budget]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const mode = button.dataset.budget === 'weekly' ? 'weekly' : 'daily';
+      updateHabits({ budgetMode: mode });
+      host.querySelectorAll<HTMLButtonElement>('[data-budget]').forEach((option) => {
+        option.classList.toggle('is-on', option.dataset.budget === mode);
+      });
+      toast(mode === 'weekly' ? 'Weekly budget on' : 'Daily target on');
+    });
+  });
+
+  host.querySelectorAll<HTMLInputElement>('[data-meal-share]').forEach((input) => {
+    input.addEventListener('change', () => {
+      const values = [...host.querySelectorAll<HTMLInputElement>('[data-meal-share]')].map(
+        (field) => Number(field.value) || 0
+      );
+      updateHabits({ mealSplit: values });
+      const next = getState().settings.habits.mealSplit;
+      host.querySelectorAll<HTMLInputElement>('[data-meal-share]').forEach((field, index) => {
+        field.value = String(next[index]);
+      });
+      const total = next.reduce((sum, value) => sum + value, 0);
+      const totalNode = host.querySelector<HTMLElement>('#split-total');
+      if (totalNode) {
+        totalNode.textContent = `Meal shares total ${total}%.`;
+        totalNode.classList.remove('fine--warn');
+      }
+      toast('Meal shares updated');
+    });
+  });
+
+  host.querySelectorAll<HTMLButtonElement>('[data-theme-pref]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const preference = button.dataset.themePref as ThemePreference;
+      setTheme(preference);
+      host.querySelectorAll<HTMLButtonElement>('[data-theme-pref]').forEach((option) => {
+        option.classList.toggle('is-on', option.dataset.themePref === preference);
+      });
+      toast(preference === 'system' ? 'Following your device appearance' : `${preference[0].toUpperCase()}${preference.slice(1)} theme on`);
+    });
+  });
+
+  host.querySelectorAll<HTMLInputElement>('[data-pref]').forEach((input) => {
+    input.addEventListener('change', () => {
+      const key = input.dataset.pref as 'netCarbs' | 'exerciseCredit';
+      updateHabits({ [key]: input.checked });
+      refreshSummary();
+      toast(key === 'netCarbs' ? 'Carb display updated' : 'Exercise budget updated');
+    });
+  });
 
   host.querySelector('#sample')?.addEventListener('click', async () => {
     const date = todayKey();
     const state = getState();
     const hasToday =
       state.entries.some((entry) => entry.date === date) ||
-      state.workouts.some((workout) => workout.date === date);
+      state.workouts.some((workout) => workout.date === date) ||
+      state.weights.some((log) => log.date === date) ||
+      state.water.some((log) => log.date === date) ||
+      state.strength.some((session) => session.date === date) ||
+      state.measurements.some((log) => log.date === date) ||
+      state.vitals.some((log) => log.date === date) ||
+      state.notes.some((note) => note.date === date);
     if (hasToday) {
       const ok = await confirmSheet({
         title: 'Replace today with a sample day?',
-        body: 'Everything already logged today will be replaced by the sample entries.',
+        body: 'Food, training, water, vitals, notes and measurements already logged today will be replaced by the sample entries.',
         confirm: 'Replace today',
       });
       if (!ok) return;
@@ -215,7 +413,7 @@ export function renderSettings(host: HTMLElement): void {
   host.querySelector('#erase')?.addEventListener('click', async () => {
     const ok = await confirmSheet({
       title: 'Erase all entries?',
-      body: 'Every food entry, activity and weigh-in will be deleted. Your profile, targets, custom foods and recipes stay. This cannot be undone.',
+      body: 'Every food entry, activity, strength session, water log, fast, weigh-in, measurement, vitals check-in, daily note and planned meal will be deleted. Your profile, targets, custom foods, recipes and plates stay. This cannot be undone.',
       confirm: 'Erase entries',
       danger: true,
     });
@@ -229,4 +427,30 @@ export function renderSettings(host: HTMLElement): void {
     if (outcome === 'accepted') toast('Installing Fuel');
     if (outcome === 'unavailable') toast('Use your browser menu to add it to the home screen');
   });
+
+  // Storage figures are async; fill them in place and never rebuild the view.
+  const usedNode = host.querySelector<HTMLElement>('#storage-used');
+  void storageUsage().then((usage) => {
+    if (!usedNode || !host.contains(usedNode)) return;
+    usedNode.textContent = usage
+      ? `${formatBytes(usage.usage)}${usage.quota ? ` of ${formatBytes(usage.quota)}` : ''}`
+      : 'not reported';
+  });
+  const persistNode = host.querySelector<HTMLElement>('#storage-persist');
+  if (persistNode) {
+    const paint = (status: string | null): void => {
+      if (!host.contains(persistNode)) return;
+      persistNode.textContent =
+        status === 'granted'
+          ? 'persistent'
+          : status === 'denied'
+            ? 'best effort'
+            : status === 'unsupported'
+              ? 'not supported'
+              : 'checking…';
+    };
+    const known = persistenceStatus();
+    if (known) paint(known);
+    else void requestPersistence().then(paint);
+  }
 }

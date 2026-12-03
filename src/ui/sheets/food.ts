@@ -12,10 +12,12 @@ import {
   formatPortion,
   GRAMS_PER_OZ,
 } from '../../lib/format';
+import { barcodeLabel } from '../../lib/barcode';
 import { recordLog, recordSearch } from '../../lib/perf';
 import { scaleFood, scaleSnapshot } from '../../lib/nutrition';
 import {
   addEntryFromFood,
+  addFoodsToDiary,
   addQuickEntry,
   allFoods,
   findFood,
@@ -25,8 +27,10 @@ import {
   MEAL_LABEL,
   MEALS,
   favoriteFoods,
+  portionFor,
   recentFoods,
   recipesAsFoods,
+  removeEntries,
   removeEntry,
   removeRecipe,
   targets,
@@ -41,21 +45,39 @@ import { searchFoods } from '../../lib/search';
 import { dayLabel } from '../../lib/date';
 import { confirmSheet, icon, must, openSheet, toast } from '../dom';
 import { createRecipeBuilder, type RecipeBuilder } from '../recipe-builder';
+import { openBarcodeLinkSheet } from './barcode-link';
+import { openScanSheet } from './scan';
 
-export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry }): void {
+export function openFoodSheet(options: {
+  date: string;
+  meal: Meal;
+  entry?: Entry;
+  /** Preselect a food, for example after a barcode resolves. */
+  foodId?: string;
+  /** The canonical code that resolved to the preselected food. */
+  barcode?: string;
+  /** Open the recipe builder immediately instead of the food search. */
+  newRecipe?: boolean;
+  /** Close the log sheet and hand the saved recipe back to the caller. */
+  afterRecipeSaved?: (food: Food) => void;
+}): void {
   const date = options.date;
   const units = getState().settings.profile.units;
   const imperial = units === 'imperial';
   const editing: Entry | null = options.entry ?? null;
   const editingFood = editing ? findFood(editing.foodId) ?? null : null;
+  const scannedFood = options.foodId ? findFood(options.foodId) ?? null : null;
 
   let meal: Meal = editing?.meal ?? options.meal;
   let query = '';
   let category: FoodCategory | null = null;
-  let selected: Food | null = editingFood;
-  let gramsValue = editing?.grams ?? editingFood?.sg ?? 100;
+  let selected: Food | null = editingFood ?? scannedFood;
+  let gramsValue = editing?.grams ?? selected?.sg ?? 100;
   let quickOpen = false;
+  let multi = false;
+  let scannedCode: string | null = options.barcode ?? null;
   let builder: RecipeBuilder | null = null;
+  const picked = new Map<string, Food>();
 
   const { panel, close, dialog } = openSheet({
     label: editing ? 'Edit food entry' : 'Log food',
@@ -70,6 +92,7 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
         <p class="sheet__sub" id="sheet-sub"></p>
       </div>
       <div class="sheet__headactions">
+        ${editing ? '' : `<button class="iconbtn" type="button" id="scan-start" aria-label="Scan barcode" title="Scan barcode">${icon('barcode')}</button>`}
         ${editing ? '' : '<button class="btn btn--ghost btn--sm" type="button" id="quick-start">Quick add</button>'}
         <button class="iconbtn" type="button" data-close aria-label="Close">${icon('close')}</button>
       </div>
@@ -89,6 +112,7 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
   const sub = must<HTMLElement>(panel, '#sheet-sub');
   const bar = must<HTMLElement>(panel, '#sheet-bar');
   const quickStart = panel.querySelector<HTMLButtonElement>('#quick-start');
+  const scanStart = panel.querySelector<HTMLButtonElement>('#scan-start');
   const mealChips = must<HTMLElement>(panel, '#meal-chips');
   const searchRow = must<HTMLElement>(panel, '#search-row');
   const input = must<HTMLInputElement>(panel, '#food-query');
@@ -163,7 +187,7 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
         const food = findFood(button.dataset.pick);
         if (!food) return;
         selected = food;
-        gramsValue = food.sg;
+        gramsValue = portionFor(food);
         paintBody();
         paintFooter();
       });
@@ -172,7 +196,8 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
       button.addEventListener('click', () => {
         const food = findFood(button.dataset.add);
         if (!food) return;
-        addFood(food, food.sg);
+        // One tap uses the portion this food was last logged at.
+        addFood(food, portionFor(food));
       });
     });
     body.querySelectorAll<HTMLButtonElement>('[data-edit-recipe]').forEach((button) => {
@@ -183,9 +208,10 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
         const id = button.dataset.delRecipe ?? '';
         const food = findFood(id);
         if (!food) return;
+        const plannedCount = getState().plan.filter((row) => row.recipeId === id).length;
         const ok = await confirmSheet({
           title: 'Delete this recipe?',
-          body: `“${escapeHtml(food.name)}” will be removed. Meals already logged keep their nutrition.`,
+          body: `“${escapeHtml(food.name)}” will be removed. Meals already logged keep their nutrition.${plannedCount ? ` ${plannedCount} planned ${plannedCount === 1 ? 'meal' : 'meals'} will also be removed.` : ''}`,
           confirm: 'Delete',
           danger: true,
         });
@@ -220,6 +246,7 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
       return;
     }
 
+    if (scanStart) scanStart.hidden = quickOpen || multi;
     if (quickStart) quickStart.hidden = false;
 
     if (editing && editingFood) {
@@ -254,6 +281,29 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
       body.innerHTML = quickFormMarkup();
       bindQuickForm();
       body.querySelector<HTMLInputElement>('input[name="name"]')?.focus();
+      return;
+    }
+
+    if (multi) {
+      searchRow.hidden = true;
+      if (quickStart) quickStart.hidden = true;
+      const recents = recentFoods(8);
+      body.innerHTML = `<p class="section-label">Select recent foods <button class="linkbtn" type="button" data-multi-cancel>Cancel</button></p>
+        <p class="multi-hint">Tap foods to add them together at their default serving. Each one keeps its own nutrition snapshot.</p>
+        ${recents.length
+          ? `<ul class="results">${recents.map(multiRow).join('')}</ul>`
+          : '<div class="empty empty--tight"><p class="empty__body">No recent foods yet. Log one first.</p></div>'}`;
+      body.querySelectorAll<HTMLButtonElement>('[data-multi-pick]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const food = findFood(button.dataset.multiPick);
+          if (!food) return;
+          if (picked.has(food.id)) picked.delete(food.id);
+          else picked.set(food.id, food);
+          paintBody();
+          paintFooter();
+        });
+      });
+      body.querySelector('[data-multi-cancel]')?.addEventListener('click', cancelMulti);
       return;
     }
 
@@ -307,7 +357,7 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
       return;
     }
 
-    const recents = recentFoods(6);
+    const recents = recentFoods(8);
     const favorites = favoriteFoods();
     const recipes = recipesAsFoods();
     const hasFoods = Boolean(recents.length || favorites.length || recipes.length);
@@ -323,8 +373,13 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
         ).join('')}
       </div>`;
 
+    const recentsSection = recents.length
+      ? `<p class="section-label">Recently logged${
+          recents.length > 1 ? '<button class="linkbtn" type="button" data-multi-start>Select</button>' : ''
+        }</p><ul class="results">${recents.map(resultRow).join('')}</ul>`
+      : '';
     body.innerHTML =
-      listSection('Recently logged', recents) +
+      recentsSection +
       (recipes.length
         ? `<p class="section-label">My recipes</p><ul class="results">${recipes
             .slice(0, 3)
@@ -352,6 +407,11 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
       });
     }
 
+    if (scannedCode) {
+      body.insertAdjacentHTML('afterbegin', barcodeNoteMarkup());
+      body.querySelector('[data-relink]')?.addEventListener('click', relinkBarcode);
+    }
+
     body.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((button) => {
       button.addEventListener('click', () => {
         category = button.dataset.cat as FoodCategory;
@@ -362,6 +422,7 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
         paintBody();
       });
     });
+    body.querySelector('[data-multi-start]')?.addEventListener('click', startMulti);
     bindNewRecipe();
     bindResults();
   }
@@ -373,6 +434,7 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
     quickOpen = false;
     selected = null;
     gramsValue = 100;
+    if (scanStart) scanStart.hidden = true;
     titleEl.textContent = existing ? 'Edit recipe' : 'New recipe';
     sub.textContent = existing
       ? 'Change an ingredient or serving; the maths follows.'
@@ -388,6 +450,7 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
   function restoreSearchChrome(): void {
     titleEl.textContent = editing ? 'Edit entry' : 'Log food';
     bar.hidden = false;
+    if (scanStart) scanStart.hidden = false;
     if (quickStart) quickStart.hidden = false;
     dialog.setAttribute('aria-label', editing ? 'Edit food entry' : 'Log food');
     paintSub();
@@ -411,6 +474,12 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
     gramsValue = food?.sg ?? 100;
     paintBody();
     paintFooter();
+    if (options.afterRecipeSaved && food) {
+      const after = options.afterRecipeSaved;
+      close();
+      after(food);
+      return;
+    }
     foot.querySelector<HTMLElement>('#confirm')?.focus();
   }
 
@@ -527,6 +596,26 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
   /* ------------------------------------------------------------- portion -- */
 
   function paintFooter(): void {
+    if (multi) {
+      const items = [...picked.values()];
+      const kcal = items.reduce((sum, food) => sum + scaleFood(food, food.sg).kcal, 0);
+      foot.hidden = false;
+      foot.innerHTML = `<div class="portion">
+        <div class="portion__top">
+          <span class="portion__name">${items.length ? `${items.length} ${items.length === 1 ? 'food' : 'foods'} selected` : 'Select recent foods'}</span>
+          <span class="portion__kcal">${fmtKcal(kcal)} <small>kcal</small></span>
+        </div>
+        <p class="fine fine--dim">Default serving each. Add them together to ${MEAL_LABEL[meal].toLowerCase()}; each copy keeps its own snapshot.</p>
+        <div class="portion__actions">
+          <button class="btn btn--ghost" type="button" id="multi-cancel">Cancel</button>
+          <button class="btn btn--primary" type="button" id="multi-confirm" ${items.length ? '' : 'disabled'}>Add ${items.length} to ${MEAL_LABEL[meal].toLowerCase()}</button>
+        </div>
+      </div>`;
+      foot.querySelector('#multi-cancel')?.addEventListener('click', cancelMulti);
+      foot.querySelector('#multi-confirm')?.addEventListener('click', addPicked);
+      return;
+    }
+
     if (!selected) {
       foot.hidden = true;
       foot.innerHTML = '';
@@ -543,6 +632,11 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
     const inputValue = imperial
       ? (gramsValue / GRAMS_PER_OZ).toFixed(1)
       : String(Math.round(gramsValue));
+    const microBits = [
+      preview.sugar !== undefined ? `${preview.sugar.toFixed(1)} g sugar` : '',
+      preview.satFat !== undefined ? `${preview.satFat.toFixed(1)} g sat fat` : '',
+      preview.sodium !== undefined ? `${Math.round(preview.sodium)} mg sodium` : '',
+    ].filter(Boolean);
 
     foot.innerHTML = `
       <div class="portion">
@@ -550,12 +644,20 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
           <span class="portion__name">${escapeHtml(portionName)}</span>
           <span class="portion__kcal">${fmtKcal(preview.kcal)} <small>kcal</small></span>
         </div>
+        ${microBits.length ? `<p class="portion__micros">${microBits.join(' · ')}</p>` : ''}
         <div class="portion__controls">
           ${
             editing && editing.grams
               ? `<button class="chip ${Math.abs(gramsValue - editing.grams) < 0.5 ? 'is-on' : ''}" type="button" data-grams="${editing.grams}">Logged</button>`
-              : `<button class="chip ${gramsValue === selected.sg ? 'is-on' : ''}" type="button" data-grams="${selected.sg}">${escapeHtml(selected.sl)}</button>`
+              : `<button class="chip ${Math.abs(gramsValue - selected.sg) < 0.5 ? 'is-on' : ''}" type="button" data-grams="${selected.sg}">${escapeHtml(selected.sl)}</button>`
           }
+          ${(selected.portions ?? [])
+            .slice(0, 2)
+            .map(
+              (portion) =>
+                `<button class="chip ${Math.abs(gramsValue - portion.grams) < 0.5 ? 'is-on' : ''}" type="button" data-grams="${portion.grams}">${escapeHtml(portion.label)}</button>`
+            )
+            .join('')}
           <button class="chip ${gramsValue === 100 ? 'is-on' : ''}" type="button" data-grams="100">100 g</button>
           <label class="portion__field">
             <input id="grams-input" type="number" inputmode="decimal" min="${imperial ? 0.1 : 1}" max="3000" step="${step}" value="${inputValue}" aria-label="Portion" />
@@ -621,6 +723,118 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
       close();
       toast('Entry deleted');
     });
+  }
+
+  function multiRow(food: Food): string {
+    const serving = scaleFood(food, food.sg);
+    const on = picked.has(food.id);
+    return `<li class="result ${on ? 'is-on' : ''}">
+      <button class="result__main" type="button" data-multi-pick="${escapeHtml(food.id)}" aria-pressed="${on}">
+        <span class="result__name">${escapeHtml(food.name)}</span>
+        <span class="result__meta">${escapeHtml(food.sl)} · ${formatPortion(food.sg, units)} · ${serving.p} P</span>
+      </button>
+      <span class="result__kcal">${fmtKcal(serving.kcal)}<small>kcal</small></span>
+      <button class="result__check" type="button" data-multi-pick="${escapeHtml(food.id)}" aria-label="${on ? 'Remove' : 'Select'} ${escapeHtml(food.name)}" aria-pressed="${on}">${icon(on ? 'check' : 'plus', 18)}</button>
+    </li>`;
+  }
+
+  function startMulti(): void {
+    if (recentFoods(8).length < 2) return;
+    multi = true;
+    picked.clear();
+    selected = null;
+    quickOpen = false;
+    query = '';
+    input.value = '';
+    clearButton.hidden = true;
+    category = null;
+    if (quickStart) quickStart.hidden = true;
+    titleEl.textContent = 'Multi-add';
+    sub.textContent = `${dayLabel(date)} · select recent foods`;
+    dialog.setAttribute('aria-label', 'Multi-add foods');
+    paintBody();
+    paintFooter();
+  }
+
+  function cancelMulti(): void {
+    if (!multi) return;
+    multi = false;
+    picked.clear();
+    restoreSearchChrome();
+    paintBody();
+    paintFooter();
+    input.focus();
+  }
+
+  function addPicked(): void {
+    const items = [...picked.values()];
+    if (!items.length) return;
+    const started = performance.now();
+    const added = addFoodsToDiary(
+      items.map((food) => ({ food, grams: food.sg })),
+      date,
+      meal
+    );
+    if (!added.length) return;
+    recordLog(performance.now() - started);
+    const kcal = added.reduce((sum, entry) => sum + entry.kcal, 0);
+    multi = false;
+    picked.clear();
+    restoreSearchChrome();
+    paintSub();
+    paintBody();
+    paintFooter();
+    toast(`${added.length} ${added.length === 1 ? 'food' : 'foods'} added · ${fmtKcal(kcal)} kcal`, {
+      label: 'Undo',
+      run: () => {
+        removeEntries(added.map((entry) => entry.id));
+        toast('Multi-add undone');
+      },
+    });
+  }
+
+  function barcodeNoteMarkup(): string {
+    if (!scannedCode) return '';
+    return `<div class="barcode-note">
+      ${icon('barcode', 15)}
+      <span class="barcode-note__code">${barcodeLabel(scannedCode)}</span>
+      <button class="linkbtn" type="button" data-relink>Change link</button>
+    </div>`;
+  }
+
+  function relinkBarcode(): void {
+    if (!scannedCode) return;
+    openBarcodeLinkSheet({
+      code: scannedCode,
+      onLinked: (food) => {
+        selected = food;
+        gramsValue = portionFor(food);
+        paintBody();
+        paintFooter();
+        requestAnimationFrame(() => foot.querySelector<HTMLElement>('#confirm')?.focus());
+      },
+    });
+  }
+
+  /** A scan returns here: select the food and leave the portion footer open. */
+  function useScannedFood(foodId: string, code?: string): void {
+    // Uses the remembered portion, like picking the food from a list.
+    const food = findFood(foodId);
+    if (!food) return;
+    scannedCode = code ?? scannedCode;
+    multi = false;
+    picked.clear();
+    quickOpen = false;
+    query = '';
+    input.value = '';
+    clearButton.hidden = true;
+    category = null;
+    selected = food;
+    gramsValue = portionFor(food);
+    restoreSearchChrome();
+    paintBody();
+    paintFooter();
+    requestAnimationFrame(() => foot.querySelector<HTMLElement>('#confirm')?.focus());
   }
 
   function addFood(food: Food, amount: number): void {
@@ -692,9 +906,17 @@ export function openFoodSheet(options: { date: string; meal: Meal; entry?: Entry
     paintBody();
   });
 
+  scanStart?.addEventListener('click', () => {
+    openScanSheet({ onFood: useScannedFood });
+  });
+
   paintSub();
   paintMeals();
   paintBody();
   paintFooter();
-  if (!editing) input.focus();
+  if (options.newRecipe && !editing) openRecipeBuilder();
+  else if (!editing) {
+    if (selected) foot.querySelector<HTMLElement>('#confirm')?.focus();
+    else input.focus();
+  }
 }

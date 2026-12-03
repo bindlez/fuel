@@ -149,6 +149,9 @@ describe('recipes', () => {
     const food = recipeFood(recipe, lookup);
     expect(food).not.toBeNull();
     expect(scaleFood(food!, food!.sg).kcal).toBe(315);
+    // The Plan picker labels this "1 serving"; its protein must be the serving,
+    // not the per-100 g value stored on the recipe's synthetic Food.
+    expect(scaleFood(food!, food!.sg).p).toBeCloseTo(26.6, 5);
   });
 
   test('per-serving grams become the default portion', () => {

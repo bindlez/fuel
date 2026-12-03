@@ -1,16 +1,19 @@
 import './styles.css';
-import { flush, load, readMirror } from './lib/db';
+import { flush, load, readMirror, requestPersistence } from './lib/db';
 import { todayKey } from './lib/date';
 import { getState, hydrate, subscribe, type Meal } from './lib/store';
+import { applyTheme } from './lib/theme';
 import { releaseCharts } from './ui/charts';
 import { icon } from './ui/dom';
 import { openFoodSheet } from './ui/sheets/food';
 import { openOnboarding } from './ui/sheets/onboarding';
 import { renderProgress } from './views/progress';
+import { renderPlan } from './views/plan';
 import { renderSettings } from './views/settings';
 import { renderToday } from './views/today';
+import { renderTrain } from './views/train';
 
-type Tab = 'today' | 'progress' | 'settings';
+type Tab = 'today' | 'plan' | 'train' | 'progress' | 'settings';
 
 const appRoot = document.getElementById('app');
 if (!appRoot) throw new Error('App root missing');
@@ -18,11 +21,13 @@ const app: HTMLElement = appRoot;
 
 let tab: Tab = 'today';
 let viewDate = todayKey();
+let planDate = todayKey();
 let range: 7 | 30 = 7;
 
 function readTab(): Tab {
   const raw = location.hash.replace(/^#\/?/, '');
-  return raw === 'progress' || raw === 'settings' ? raw : 'today';
+  if (raw === 'plan' || raw === 'train' || raw === 'progress' || raw === 'settings') return raw;
+  return 'today';
 }
 
 function mealForNow(): Meal {
@@ -40,6 +45,8 @@ function shellMarkup(): string {
         <a class="rail__brand" href="#today">FUEL<span>.</span></a>
         <nav class="rail__nav">
           <a class="rail__link" href="#today" data-tab="today">${icon('chart', 18)} Today</a>
+          <a class="rail__link" href="#plan" data-tab="plan">${icon('calendar', 18)} Plan</a>
+          <a class="rail__link" href="#train" data-tab="train">${icon('dumbbell', 18)} Train</a>
           <a class="rail__link" href="#progress" data-tab="progress">${icon('activity', 18)} Progress</a>
           <a class="rail__link" href="#settings" data-tab="settings">${icon('sliders', 18)} Settings</a>
         </nav>
@@ -57,10 +64,11 @@ function shellMarkup(): string {
 
       <nav class="tabbar" aria-label="Primary">
         <a class="tabbar__btn" href="#today" data-tab="today">${icon('chart', 21)}<span>Today</span></a>
+        <a class="tabbar__btn" href="#plan" data-tab="plan">${icon('calendar', 21)}<span>Plan</span></a>
+        <a class="tabbar__btn" href="#train" data-tab="train">${icon('dumbbell', 21)}<span>Train</span></a>
         <a class="tabbar__btn" href="#progress" data-tab="progress">${icon('activity', 21)}<span>Progress</span></a>
         <a class="tabbar__btn" href="#settings" data-tab="settings">${icon('sliders', 21)}<span>Settings</span></a>
       </nav>
-      <button class="fab" type="button" id="fab" aria-label="Log food">${icon('plus', 26)}</button>
     </div>`;
 }
 
@@ -83,6 +91,13 @@ function renderApp(): void {
         viewDate = next;
         renderApp();
       });
+    } else if (tab === 'plan') {
+      renderPlan(view, planDate, (next) => {
+        planDate = next;
+        renderApp();
+      });
+    } else if (tab === 'train') {
+      renderTrain(view);
     } else if (tab === 'progress') {
       renderProgress(view, range, (next) => {
         range = next;
@@ -122,7 +137,6 @@ function startUi(): void {
   document.documentElement.classList.remove('is-locked');
   renderApp();
 
-  document.getElementById('fab')?.addEventListener('click', openLog);
   document.getElementById('rail-log')?.addEventListener('click', openLog);
 
   subscribe(renderApp);
@@ -147,19 +161,26 @@ function startUi(): void {
 
   if (!getState().onboarded) openOnboarding();
 
+  // Best effort: ask the browser not to evict the diary under storage pressure.
+  void requestPersistence();
+
   document.getElementById('boot')?.remove();
   markReady();
 
   if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
+    const register = () => {
       navigator.serviceWorker.register('/sw.js').catch(() => {
         /* offline caching is a bonus; the app works without it */
       });
-    });
+    };
+    // Boot can finish after the load event; register immediately in that case.
+    if (document.readyState === 'complete') register();
+    else window.addEventListener('load', register, { once: true });
   }
 }
 
 async function boot(): Promise<void> {
+  applyTheme();
   const mirror = readMirror();
   if (mirror) {
     // Render from the synchronous mirror first; IndexedDB reconciles just after.

@@ -7,7 +7,7 @@ import {
   setWeight,
   weightsSorted,
 } from '../../lib/store';
-import { icon, must, openSheet, toast } from '../dom';
+import { confirmSheet, icon, must, openSheet, toast } from '../dom';
 
 export function openWeightSheet(options: { date: string }): void {
   const date = options.date;
@@ -59,10 +59,36 @@ export function openWeightSheet(options: { date: string }): void {
       })
       .join('');
     history.querySelectorAll<HTMLButtonElement>('[data-remove]').forEach((button) => {
-      button.addEventListener('click', () => {
-        removeWeight(button.dataset.remove ?? '');
+      button.addEventListener('click', async () => {
+        const dateToRemove = button.dataset.remove ?? '';
+        const rows = weightsSorted();
+        const removed = rows.find((log) => log.date === dateToRemove);
+        if (!removed) return;
+        const isOnlyLog = rows.length === 1;
+        const profileTracks = Math.abs(getState().settings.profile.weightKg - removed.kg) < 0.05;
+        // Imported/v1 logs have no saved pre-history weight. Say plainly that
+        // the profile stays put instead of silently pretending it was restored.
+        const legacyNote =
+          isOnlyLog && profileTracks && removed.profileBefore === undefined
+            ? ` This log has no earlier baseline, so your profile weight will stay at ${(imperial ? kgToLb(removed.kg) : removed.kg).toFixed(1)} ${unit}; change it in Settings → Profile if needed.`
+            : '';
+        const ok = await confirmSheet({
+          title: 'Delete this weigh-in?',
+          body: `${escapeHtml(monthDay(removed.date))} · ${(imperial ? kgToLb(removed.kg) : removed.kg).toFixed(1)} ${unit} will be removed.${legacyNote}`,
+          confirm: 'Delete weigh-in',
+          danger: true,
+        });
+        if (!ok) return;
+        removeWeight(dateToRemove);
         paintHistory();
-        toast('Weight entry removed');
+        toast('Weight entry removed', {
+          label: 'Undo',
+          run: () => {
+            setWeight(removed.date, removed.kg);
+            paintHistory();
+            toast('Weight restored');
+          },
+        });
       });
     });
   }
