@@ -2,7 +2,7 @@
 
 import { todayKey } from './date';
 import { journalCsv } from './journal';
-import { getState, markExported } from './store';
+import { getState, markExported, type Settings } from './store';
 
 export function downloadText(content: string, type: string, name: string): void {
   const blob = new Blob([content], { type });
@@ -20,11 +20,15 @@ export function downloadText(content: string, type: string, name: string): void 
 export function exportJson(): void {
   markExported();
   const state = getState();
+  // Coach restrictions are device-local and may reveal health information.
+  // They are intentionally absent from a portable backup.
+  const backupSettings: Partial<Settings> = { ...state.settings };
+  delete backupSettings.coach;
   const payload = {
     app: 'fuel',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
-    state,
+    state: { ...state, settings: backupSettings },
   };
   downloadText(JSON.stringify(payload, null, 2), 'application/json', `fuel-${todayKey()}.json`);
 }

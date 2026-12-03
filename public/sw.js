@@ -1,5 +1,5 @@
 /* Fuel service worker — offline shell. No network sync. */
-const VERSION = 'fuel-v18';
+const VERSION = 'fuel-v19';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 // Cache the shell and the hashed JS/CSS it references, so the very first

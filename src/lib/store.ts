@@ -23,6 +23,18 @@ import {
 import { buildIndex, type SearchIndex } from './search';
 import { recipeFood, type Recipe, type RecipeIngredient } from './recipes';
 import { normalizeBarcode } from './barcode';
+import { evaluateCoachSafety, type SafetyResult } from './coach/safety';
+import {
+  sanitizeOverrides,
+  sanitizeStoredRestrictions,
+} from './coach/restrictions';
+import {
+  isAllergenId,
+  isDietId,
+  type CoachSettings,
+  type CoachStatus,
+  type StoredRestrictions,
+} from './coach/types';
 
 export type Meal = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 
@@ -188,10 +200,12 @@ export interface Settings {
   manual: boolean;
   manualTargets: Targets;
   habits: Habits;
+  /** Device-local food coach preferences and restrictions. */
+  coach: CoachSettings;
 }
 
 export interface AppState {
-  version: 2;
+  version: 3;
   /** Monotonic write timestamp, used to pick the freshest snapshot on load. */
   savedAt?: number;
   entries: Entry[];
@@ -241,12 +255,48 @@ function defaultSettings(): Settings {
       mealSplit: [25, 30, 35, 10],
       budgetMode: 'daily',
     },
+    coach: defaultCoachSettings(),
+  };
+}
+
+export function defaultCoachSettings(): CoachSettings {
+  return {
+    status: 'unset',
+    restrictions: { diet: 'none', allergens: [] },
+    medicalCaution: false,
+    overrides: {},
+  };
+}
+
+function sanitizeCoach(raw: unknown): CoachSettings {
+  const base = defaultCoachSettings();
+  if (!raw || typeof raw !== 'object') return base;
+  const value = raw as Partial<CoachSettings>;
+  const status: CoachStatus = ['unset', 'active', 'paused', 'blocked'].includes(
+    String(value.status)
+  )
+    ? (value.status as CoachStatus)
+    : 'unset';
+  const diet =
+    value.restrictions?.diet === 'none'
+      ? 'none'
+      : isDietId(value.restrictions?.diet)
+        ? value.restrictions.diet
+        : 'none';
+  const allergens = Array.isArray(value.restrictions?.allergens)
+    ? [...new Set(value.restrictions.allergens.filter(isAllergenId))]
+    : [];
+  return {
+    status,
+    restrictions: { diet, allergens },
+    medicalCaution: value.medicalCaution === true,
+    overrides: sanitizeOverrides(value.overrides),
   };
 }
 
 export function emptyState(): AppState {
   return {
-    version: 2,
+    version: 3,
     savedAt: 0,
     entries: [],
     workouts: [],
@@ -320,16 +370,18 @@ export function migrate(raw: unknown): AppState {
 
   const auto = autoTargets(profile);
   const manual = data.settings?.manualTargets;
+  const manualTargets: Targets = {
+    kcal: num(manual?.kcal, auto.kcal, 800, 8000),
+    protein: num(manual?.protein, auto.protein, 0, 500),
+    carbs: num(manual?.carbs, auto.carbs, 0, 1000),
+    fat: num(manual?.fat, auto.fat, 0, 400),
+    fiber: num(manual?.fiber, auto.fiber, 0, 200),
+  };
+  const coach = sanitizeCoach(data.settings?.coach);
   const settings: Settings = {
     profile,
     manual: Boolean(data.settings?.manual),
-    manualTargets: {
-      kcal: num(manual?.kcal, auto.kcal, 800, 8000),
-      protein: num(manual?.protein, auto.protein, 0, 500),
-      carbs: num(manual?.carbs, auto.carbs, 0, 1000),
-      fat: num(manual?.fat, auto.fat, 0, 400),
-      fiber: num(manual?.fiber, auto.fiber, 0, 200),
-    },
+    manualTargets,
     habits: {
       waterMl: num(data.settings?.habits?.waterMl, 2500, 500, 6000),
       fastHours: num(data.settings?.habits?.fastHours, 16, 10, 48),
@@ -338,7 +390,20 @@ export function migrate(raw: unknown): AppState {
       mealSplit: normalizeMealSplit(data.settings?.habits?.mealSplit),
       budgetMode: data.settings?.habits?.budgetMode === 'weekly' ? 'weekly' : 'daily',
     },
+    coach,
   };
+
+  // A backup or an earlier session may carry an active coach whose profile has
+  // since become unsafe. Never trust the stored status on its own.
+  const safety = evaluateCoachSafety({
+    profile,
+    targets: settings.manual ? manualTargets : auto,
+    manual: settings.manual,
+    medicalCaution: coach.medicalCaution,
+  });
+  if (!safety.allowed && (coach.status === 'active' || coach.status === 'paused')) {
+    coach.status = 'blocked';
+  }
 
   const customFoods = Array.isArray(data.customFoods)
     ? data.customFoods.filter(isFood).map(sanitizeFood)
@@ -351,12 +416,23 @@ export function migrate(raw: unknown): AppState {
         data.recipes
           .filter(isRecipe)
           .map(sanitizeRecipe)
-          .map((recipe) => ({
-            ...recipe,
-            ingredients: recipe.ingredients.filter(
+          .map((recipe) => {
+            const ingredients = recipe.ingredients.filter(
               (item) => FOOD_BY_ID.has(item.foodId) || customIds.has(item.foodId)
-            ),
-          }))
+            );
+            const restrictionTrust: Recipe['restrictionTrust'] =
+              recipe.restrictionTrust === 'complete' &&
+              ingredients.length === recipe.ingredients.length
+                ? 'complete'
+                : 'unknown';
+            return {
+              ...recipe,
+              ingredients,
+              // Losing an imported ingredient means the original dish is no
+              // longer fully known. Keep the recipe out of the coach.
+              restrictionTrust,
+            };
+          })
           .filter((recipe) => recipe.ingredients.length > 0)
       )
     : [];
@@ -384,7 +460,7 @@ export function migrate(raw: unknown): AppState {
   );
 
   return {
-    version: 2,
+    version: 3,
     savedAt: num((data as { savedAt?: unknown }).savedAt, 0, 0, Number.MAX_SAFE_INTEGER),
     entries: Array.isArray(data.entries) ? data.entries.filter(isEntry).map(sanitizeEntry) : [],
     workouts: Array.isArray(data.workouts) ? data.workouts.filter(isWorkout).map(sanitizeWorkout) : [],
@@ -755,6 +831,7 @@ function isFood(value: unknown): value is Food {
 }
 
 function sanitizeFood(food: Food): Food {
+  const restrictions = sanitizeStoredRestrictions(food.restrictions);
   return {
     id: food.id,
     name: food.name.trim().slice(0, 80),
@@ -770,6 +847,7 @@ function sanitizeFood(food: Food): Food {
     sg: num(food.sg, 100, 1, 5_000),
     sl: typeof food.sl === 'string' && food.sl.trim() ? food.sl.trim().slice(0, 40) : '100 g',
     cat: 'snacks',
+    ...(restrictions ? { restrictions } : {}),
   };
 }
 
@@ -788,10 +866,17 @@ function isRecipe(value: unknown): value is Recipe {
 
 function sanitizeRecipe(recipe: Recipe): Recipe {
   const merged = new Map<string, number>();
+  let droppedIngredient = recipe.ingredients.length > 100;
   for (const item of recipe.ingredients.slice(0, 100)) {
-    if (!item || typeof item.foodId !== 'string' || !item.foodId) continue;
+    if (!item || typeof item.foodId !== 'string' || !item.foodId) {
+      droppedIngredient = true;
+      continue;
+    }
     const gramsValue = num(item.grams, 0, 0, 5_000);
-    if (gramsValue <= 0) continue;
+    if (gramsValue <= 0) {
+      droppedIngredient = true;
+      continue;
+    }
     const foodId = item.foodId.slice(0, 80);
     merged.set(foodId, Math.min(5_000, (merged.get(foodId) ?? 0) + gramsValue));
   }
@@ -801,6 +886,9 @@ function sanitizeRecipe(recipe: Recipe): Recipe {
     servings: Math.round(num(recipe.servings, 1, 1, 100)),
     ingredients: [...merged].map(([foodId, grams]) => ({ foodId, grams })),
     createdAt: num(recipe.createdAt, 0, 0, Number.MAX_SAFE_INTEGER),
+    // Legacy/imported recipes have no trustworthy ingredient-level tags yet.
+    restrictionTrust:
+      recipe.restrictionTrust === 'complete' && !droppedIngredient ? 'complete' : 'unknown',
   };
 }
 
@@ -986,7 +1074,12 @@ function mergeRecipeIngredients(ingredients: RecipeIngredient[]): RecipeIngredie
   return [...merged].map(([foodId, grams]) => ({ foodId, grams }));
 }
 
-function recipeFromInput(input: RecipeInput, id: string, createdAt: number): Recipe | null {
+function recipeFromInput(
+  input: RecipeInput,
+  id: string,
+  createdAt: number,
+  restrictionTrust: Recipe['restrictionTrust'] = 'complete'
+): Recipe | null {
   const ingredients = mergeRecipeIngredients(input.ingredients);
   if (!ingredients.length) return null;
   return {
@@ -995,6 +1088,7 @@ function recipeFromInput(input: RecipeInput, id: string, createdAt: number): Rec
     servings: Math.round(num(input.servings, 1, 1, 100)),
     ingredients,
     createdAt,
+    restrictionTrust,
   };
 }
 
@@ -1010,7 +1104,10 @@ export function addRecipe(input: RecipeInput): Recipe | null {
 export function updateRecipe(id: string, input: RecipeInput): Recipe | null {
   const index = state.recipes.findIndex((recipe) => recipe.id === id);
   if (index < 0) return null;
-  const recipe = recipeFromInput(input, id, state.recipes[index].createdAt);
+  // Editing a legacy recipe does not rebuild its ingredient trust. Phase two
+  // owns the explicit rebuild flow; until then it must stay excluded.
+  const trust = state.recipes[index].restrictionTrust === 'complete' ? 'complete' : 'unknown';
+  const recipe = recipeFromInput(input, id, state.recipes[index].createdAt, trust);
   if (!recipe) return null;
   state.recipes[index] = recipe;
   invalidateFoods();
@@ -1929,6 +2026,7 @@ export interface CustomFoodInput {
   sodium?: number;
   sg?: number;
   sl?: string;
+  restrictions?: StoredRestrictions;
 }
 
 export function addCustomFood(input: CustomFoodInput): Food {
@@ -1949,6 +2047,9 @@ export function addCustomFood(input: CustomFoodInput): Food {
     sg: Math.max(1, Math.min(5_000, Math.round(input.sg ?? 100))),
     sl: input.sl?.trim().slice(0, 40) || '100 g',
     cat: 'snacks',
+    ...(sanitizeStoredRestrictions(input.restrictions)
+      ? { restrictions: sanitizeStoredRestrictions(input.restrictions) }
+      : {}),
   };
   state.customFoods.push(food);
   invalidateFoods();
@@ -1974,6 +2075,7 @@ export function updateCustomFood(id: string, input: CustomFoodInput): Food | nul
   food.sodium = micro.sodium;
   food.sg = Math.max(1, Math.min(5_000, Math.round(input.sg ?? 100)));
   food.sl = input.sl?.trim().slice(0, 40) || '100 g';
+  food.restrictions = sanitizeStoredRestrictions(input.restrictions);
   invalidateFoods();
   commit();
   return food;
@@ -2013,6 +2115,55 @@ export function updateHabits(patch: Partial<Habits>): void {
   commit({ silent: true });
 }
 
+/* ----------------------------------------------------------------- coach -- */
+
+export function coachSafety(): SafetyResult {
+  return evaluateCoachSafety({
+    profile: state.settings.profile,
+    targets: targets(),
+    manual: state.settings.manual,
+    medicalCaution: state.settings.coach.medicalCaution,
+  });
+}
+
+export interface CoachSetupInput {
+  restrictions: CoachSettings['restrictions'];
+  medicalCaution: boolean;
+  /** False saves a paused setup rather than turning suggestions on. */
+  activate: boolean;
+}
+
+export function saveCoachSetup(input: CoachSetupInput): SafetyResult {
+  const diet =
+    input.restrictions.diet === 'none' || isDietId(input.restrictions.diet)
+      ? input.restrictions.diet
+      : 'none';
+  const allergens = [...new Set(input.restrictions.allergens.filter(isAllergenId))];
+  state.settings.coach.restrictions = { diet, allergens };
+  state.settings.coach.medicalCaution = Boolean(input.medicalCaution);
+  const safety = coachSafety();
+  state.settings.coach.status = safety.allowed ? (input.activate ? 'active' : 'paused') : 'blocked';
+  commit();
+  return safety;
+}
+
+export function setCoachStatus(status: CoachStatus): SafetyResult {
+  let next = status;
+  if (status === 'active' && !coachSafety().allowed) next = 'blocked';
+  state.settings.coach.status = next;
+  commit();
+  return coachSafety();
+}
+
+/** Local corrections are sanitized and only ever strengthen a tag. */
+export function setCoachOverride(foodId: string, tags: StoredRestrictions | null): void {
+  if (!foodId) return;
+  const safe = tags ? sanitizeStoredRestrictions(tags) : undefined;
+  if (safe) state.settings.coach.overrides[foodId] = safe;
+  else delete state.settings.coach.overrides[foodId];
+  commit();
+}
+
 export function updateProfile(patch: Partial<Profile>, silent = false): void {
   Object.assign(state.settings.profile, patch);
   commit({ silent });
@@ -2038,7 +2189,15 @@ export function setOnboarded(value: boolean): void {
 }
 
 export function importState(raw: unknown): void {
+  // The imported diary replaces everything portable, but coach restrictions
+  // are this device's private settings. Carry them across, then re-check the
+  // imported profile before letting an active coach keep running.
+  const coach = { ...state.settings.coach, restrictions: { ...state.settings.coach.restrictions } };
   hydrate(raw);
+  state.settings.coach = coach;
+  if (!coachSafety().allowed && (coach.status === 'active' || coach.status === 'paused')) {
+    coach.status = 'blocked';
+  }
   commit();
 }
 

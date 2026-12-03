@@ -36,6 +36,12 @@ The demo and release are the same static build; the release is the first tagged 
 - **Per-meal budgets** — an editable share of the daily budget for each meal (default
   25/30/35/10). Each meal header shows `420 / 600 kcal` and turns amber only when that meal
   is over its share; the daily ring stays the total.
+- **Food coach (phase one)** — save a diet and any of nine allergen rules, then see a
+  **What fits?** card with one realistic serving that fits both the remaining daily budget
+  and the current meal share. Resolution is fail-closed: unknown, “may contain” and legacy
+  recipe ingredients never become suggestions. A local safety gate blocks under-18s,
+  medical-caution profiles, underweight fat-loss goals and targets below the intake floor,
+  and marks rapid-loss or low-target setups maintenance-only.
 - **Repeat logging** — repeat a meal into another day or meal, copy a whole food day, or
   duplicate one row in place. Multi-select recent foods adds several at once. Every copied
   row owns the nutrition snapshot it had when it was first logged, copies are appended
@@ -217,7 +223,7 @@ src/ui/sheets/onboarding.ts first-run setup
 src/ui/profile-form.ts     shared profile/goal editor and target summary
 src/ui/charts.ts           canvas energy bars and weight line
 src/ui/dom.ts              icons, toasts, modal sheet, confirm dialog
-src/lib/store.ts           state, selectors, mutations, derived recipes, demo content
+src/lib/store.ts           state, selectors, mutations, derived recipes, coach persistence, demo content
 src/lib/db.ts              IndexedDB + localStorage persistence, sync mirror read, persistence request
 src/lib/backup.ts          backup-age rule for the reminder (pure)
 src/lib/insights.ts        eight local insight rules over logged data (pure)
@@ -226,6 +232,9 @@ src/lib/theme.ts           system/dark/light appearance preference
 src/lib/export.ts          JSON/CSV download and the backup timestamp
 src/lib/nutrition.ts       BMR/TDEE, macro targets, MET burn (pure)
 src/lib/recipes.ts         ingredient maths, per-serving Food derivation (pure)
+src/lib/coach/restrictions.ts restriction registry resolution, recipes/plates, fail-closed filters (pure)
+src/lib/coach/safety.ts    age, medical, BMI, floor and loss-rate safety gate (pure)
+src/lib/coach/whatFits.ts  candidate builder, budget fit rule and ranking (pure)
 src/lib/search.ts          pair index, scoring, widening, one-edit fallback, synonyms (pure)
 src/lib/date.ts            local-time date keys and labels
 src/lib/format.ts          number/unit formatting
@@ -233,6 +242,7 @@ src/lib/perf.ts            real latency samples for the diagnostics panel
 src/lib/install.ts         install prompt capture and standalone detection
 src/lib/trend.ts           pure weight-trend maths with a two-weigh-in rule
 src/data/foods.ts          448-item curated food database, per 100 g, with household portions
+src/data/foodRestrictions.ts curated tags and the single/composite coverage gate
 src/data/activities.ts     MET table
 src/data/exercises.ts      strength library, volume, personal bests (pure)
 scripts/bench.ts           engine benchmark with assertions
@@ -240,6 +250,7 @@ scripts/make-icons.mjs     dependency-free PNG icon generator
 tests/core.test.ts         dates, targets, units, trends, recipes, snapshots, import safety, search
 tests/complete.test.ts     v2 migration, water, fasting, notes, vitals, copy, plans, strength, custom foods, maintenance
 tests/insights.test.ts     insight rules, their numbers and their sample guards
+tests/coach.test.ts        coverage gate, fail-closed resolution, recipes/plates, safety and What fits
 ```
 
 ### Data model
@@ -256,12 +267,14 @@ Measurement      { date, waist?, hips?, chest?, arm?, thigh? }
 VitalLog         { date, bodyFat?, restingHr?, systolic?, diastolic?, sleepHours? }
 DailyNote        { date, text, at }
 PlannedMeal      { id, date, meal, recipeId, servings }
-Recipe           { id, name, servings, ingredients: [{ foodId, grams }], createdAt }
+Recipe           { id, name, servings, ingredients: [{ foodId, grams }], createdAt,
+                   restrictionTrust?: 'complete' | 'unknown' }
 Plate            { id, name, items: [{ name, foodId?, grams?, kcal, p, c, f, fiber,
                    sugar?, satFat?, sodium? }], createdAt, at }
 Profile          { sex, age, heightCm, weightKg, activity, goal, rateKgPerWeek, units, goalWeightKg? }
 Settings         { profile, manual, manualTargets, habits: { waterMl, fastHours, netCarbs,
-                   exerciseCredit, mealSplit, budgetMode } }
+                   exerciseCredit, mealSplit, budgetMode }, coach: { status, restrictions,
+                   medicalCaution, overrides } }
 State            { version, entries, workouts, weights, water, fasts, strength,
                    measurements, vitals, notes, plan, barcodes, plates, favorites,
                    customFoods, recipes, portions, lastExportAt, settings, onboarded }
@@ -305,6 +318,8 @@ network requests: no APIs, analytics, fonts or remote scripts. A restrictive
 Content-Security-Policy blocks third-party scripts, including analytics a host might inject.
 The service worker refreshes those assets in the background. The fallback decoder is a
 bundled local chunk fetched on demand and never uploads camera frames. There is no account.
+Food-coach restrictions and the medical-caution flag stay on this device and are omitted from
+JSON backups and merges. They are not included in the CSV journal either.
 Export is the backup; clearing
 site data deletes everything.
 
@@ -331,6 +346,10 @@ site data deletes everything.
   kilograms and the 1RM is an estimate, not a tested max.
 - **Vitals are manual.** Body fat, resting heart rate, blood pressure and sleep are typed in;
   there is no wearable or HealthKit sync. They are personal trend markers, not a diagnosis.
+- **The food coach is deliberately conservative.** Only plain foods with predictable
+  ingredients have curated tags; mixed dishes, branded foods and legacy/imported recipes stay unknown until
+  phase two adds the explicit rebuild flow. The coach does not adapt targets, review the week
+  or override a user’s target, and it is not medical advice.
 - **PWA, not a native binary.** Install works from Chrome and Safari; no App Store or Play
   Store wrapper is included. Tauri 2 or Capacitor could wrap the same build later.
 - **Imported/v1 weigh-ins have no saved pre-history baseline.** Deleting the only such
@@ -348,7 +367,7 @@ or the data model. That work is intentionally absent.
 ## Verification
 
 - `npm run build` — TypeScript strict type-check plus production build.
-- `npm test` — 110 tests / 910 assertions covering date-key arithmetic, target maths, unit
+- `npm test` — 139 tests / 1,092 assertions covering date-key arithmetic, target maths, unit
   round-trips, weight-trend rules and profile-weight restoration, recipe nutrition and
   portions, entry-snapshot scaling, import sanitisation, merge-import conflict rules,
   search ranking, typo and synonym recall, per-meal and rolling-week maths (including
@@ -366,6 +385,11 @@ or the data model. That work is intentionally absent.
   an export or the first log, goal projection and its refusals, portion memory and usual-food
   ranking, migration of portions/last export/goal weight, the expanded table's unique ids
   and household portions, and all eight insight rules with their sample guards and order.
+  New coach coverage includes the 448-food single/composite coverage gate, unknown and
+  may-contain exclusion, diet-class propagation through recipes and live plates, override
+  strengthening without relaxation, the under-18/medical/BMI/floor safety rules, the 25 kcal
+  budget tolerance and a property-style check that every returned candidate passes every
+  active rule.
 - `npm run bench` — correctness assertions and latency measurements.
 - Exercised in the browser preview: food search and one-tap logging; recipe creation and
   one-tap logging; the logged-entry snapshot regression; custom food creation from a label

@@ -1,4 +1,11 @@
 import type { Food } from '../../data/foods';
+import {
+  ALLERGEN_IDS,
+  ALLERGEN_LABEL,
+  type AllergenId,
+  type DietClass,
+  type StoredRestrictions,
+} from '../../lib/coach/types';
 import { escapeHtml, kcal as fmtKcal } from '../../lib/format';
 import { scaleFood } from '../../lib/nutrition';
 import {
@@ -21,6 +28,9 @@ interface Draft {
   sugar: number;
   satFat: number;
   sodium: number;
+  restrictionDiet: DietClass;
+  allergenFree: boolean;
+  allergens: AllergenId[];
 }
 
 function draftFromFood(food?: Food): Draft {
@@ -37,11 +47,17 @@ function draftFromFood(food?: Food): Draft {
       sugar: 0,
       satFat: 0,
       sodium: 0,
+      restrictionDiet: 'unknown',
+      allergenFree: false,
+      allergens: [],
     };
   }
   const factor = food.sg / 100;
   const scale = (value: number | undefined): number =>
     value === undefined ? 0 : Math.round(value * factor * 10) / 10;
+  const allergens = ALLERGEN_IDS.filter(
+    (allergen) => food.restrictions?.allergens?.[allergen] === 'contains'
+  );
   return {
     name: food.name,
     sl: food.sl,
@@ -54,6 +70,14 @@ function draftFromFood(food?: Food): Draft {
     sugar: scale(food.sugar),
     satFat: scale(food.satFat),
     sodium: scale(food.sodium),
+    restrictionDiet: food.restrictions?.diet ?? 'unknown',
+    allergenFree:
+      Boolean(food.restrictions) &&
+      ALLERGEN_IDS.every((allergen) => {
+        const state = food.restrictions?.allergens?.[allergen];
+        return state === 'free' || state === 'contains';
+      }),
+    allergens,
   };
 }
 
@@ -183,6 +207,23 @@ export function openFoodsSheet(): void {
             <label class="field"><span class="field__label">Sat fat g</span><input class="field__input" name="satFat" type="number" inputmode="decimal" min="0" max="1000" step="0.1" value="${draft.satFat || ''}" placeholder="—" /></label>
             <label class="field"><span class="field__label">Sodium mg</span><input class="field__input" name="sodium" type="number" inputmode="numeric" min="0" max="100000" step="1" value="${draft.sodium || ''}" placeholder="—" /></label>
           </div>
+          <p class="section-label">Restriction tags</p>
+          <p class="fine fine--dim">Optional. A custom food without tags is treated as unknown and will not be suggested when a rule applies. Tag what the label confirms; Fuel never guesses.</p>
+          <label class="field field--wide"><span class="field__label">Diet class</span>
+            <select class="field__input" name="restrictionDiet">
+              <option value="unknown" ${draft.restrictionDiet === 'unknown' ? 'selected' : ''}>Not checked</option>
+              <option value="vegan" ${draft.restrictionDiet === 'vegan' ? 'selected' : ''}>Vegan</option>
+              <option value="vegetarian" ${draft.restrictionDiet === 'vegetarian' ? 'selected' : ''}>Vegetarian</option>
+              <option value="pescatarian" ${draft.restrictionDiet === 'pescatarian' ? 'selected' : ''}>Pescatarian</option>
+              <option value="omnivore" ${draft.restrictionDiet === 'omnivore' ? 'selected' : ''}>Omnivore</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" name="allergenFree" ${draft.allergenFree ? 'checked' : ''} /> The label confirms no allergens except the ones ticked below</label>
+          <div class="coach-allergens">
+            ${ALLERGEN_IDS.map(
+              (allergen) => `<label class="check"><input type="checkbox" name="allergen" value="${allergen}" ${draft.allergens.includes(allergen) ? 'checked' : ''} /> ${ALLERGEN_LABEL[allergen]}</label>`
+            ).join('')}
+          </div>
           <p class="fine fine--dim">Leave these blank when the label does not show them; Fuel then leaves them out of totals instead of counting a false zero. Values are saved on this device only, and a custom food can still be used in recipes.</p>
           <div class="row row--end">
             <button class="btn btn--ghost" type="button" id="cancel-food">Cancel</button>
@@ -208,6 +249,32 @@ export function openFoodsSheet(): void {
       // per-100 g conversion, so a 9,999 g typo cannot produce mismatched data.
       const sg = Math.min(5_000, rawSg);
       const factor = 100 / sg;
+      const rawDiet = String(data.get('restrictionDiet') ?? 'unknown');
+      const diet: DietClass = ['unknown', 'vegan', 'vegetarian', 'pescatarian', 'omnivore'].includes(
+        rawDiet
+      )
+        ? (rawDiet as DietClass)
+        : 'unknown';
+      const allergenFree = data.get('allergenFree') === 'on';
+      const contains = new Set(
+        data
+          .getAll('allergen')
+          .filter((value): value is AllergenId =>
+            (ALLERGEN_IDS as readonly string[]).includes(String(value))
+          )
+      );
+      let restrictions: StoredRestrictions | undefined;
+      if (diet !== 'unknown' || allergenFree || contains.size > 0) {
+        const allergens: NonNullable<StoredRestrictions['allergens']> = {};
+        for (const allergen of ALLERGEN_IDS) {
+          allergens[allergen] = contains.has(allergen)
+            ? 'contains'
+            : allergenFree
+              ? 'free'
+              : 'unknown';
+        }
+        restrictions = { diet, allergens };
+      }
       const input = {
         name,
         sl: String(data.get('sl') ?? '').trim() || `${Math.round(sg)} g`,
@@ -220,6 +287,7 @@ export function openFoodsSheet(): void {
         sugar: Math.max(0, Number(data.get('sugar')) || 0) * factor,
         satFat: Math.max(0, Number(data.get('satFat')) || 0) * factor,
         sodium: Math.max(0, Number(data.get('sodium')) || 0) * factor,
+        restrictions,
       };
       const saved = editing ? updateCustomFood(editing.id, input) : addCustomFood(input);
       if (!saved) {

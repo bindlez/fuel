@@ -1,5 +1,7 @@
 /** Food database: a curated starter set of common whole foods, per 100 g. */
 
+import type { StoredRestrictions } from '../lib/coach/types';
+
 export type FoodCategory =
   | 'protein'
   | 'carbs'
@@ -34,6 +36,8 @@ export interface Food {
   /** label for the default serving */
   sl: string;
   cat: FoodCategory;
+  /** Explicit restriction tags; absent means unknown, never safe. */
+  restrictions?: StoredRestrictions;
   /** Alternative household portions, in grams, for the ones people actually use. */
   portions?: Portion[];
 }

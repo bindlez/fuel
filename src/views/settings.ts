@@ -1,6 +1,7 @@
 import { todayKey } from '../lib/date';
 import {
   clearEntries,
+  coachSafety,
   getState,
   importState,
   loadSampleDay,
@@ -26,6 +27,8 @@ import { confirmSheet, icon, openSheet, toast } from '../ui/dom';
 import { readTheme, setTheme, type ThemePreference } from '../lib/theme';
 import { mountProfileForm, targetsMarkup } from '../ui/profile-form';
 import { openFoodsSheet } from '../ui/sheets/foods';
+import { openCoachSetupSheet } from '../ui/sheets/coach';
+import { ALLERGEN_LABEL, DIET_LABEL } from '../lib/coach/types';
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
@@ -137,6 +140,22 @@ export function renderSettings(host: HTMLElement): void {
   const recipeCount = state.recipes.length;
   const customCount = state.customFoods.length;
   const habits = state.settings.habits;
+  const coach = state.settings.coach;
+  const coachGate = coachSafety();
+  const coachRules = [
+    ...(coach.restrictions.diet === 'none' ? [] : [DIET_LABEL[coach.restrictions.diet]]),
+    ...coach.restrictions.allergens.map((allergen) => ALLERGEN_LABEL[allergen]),
+  ];
+  const coachStatusLabel =
+    coach.status === 'unset'
+      ? 'Not set up'
+      : coach.status === 'blocked' || !coachGate.allowed
+        ? 'Safety hold'
+        : coach.status === 'active'
+          ? 'On'
+          : coach.status === 'paused'
+            ? 'Paused'
+            : coach.status;
   const installed = isStandalone();
   const installable = canInstall();
   const backup = backupLine(state.lastExportAt, state.entries);
@@ -196,6 +215,20 @@ export function renderSettings(host: HTMLElement): void {
         </label>
       </div>
       <p class="fine fine--dim">Sets the water bar, fasting quick-start and how Today counts carbs and training. Fasting is a timer, not a medical prescription.</p>
+    </section>
+
+    <section class="card" aria-label="Food coach">
+      <div class="card__head">
+        <h2 class="card__title">Food coach</h2>
+        <span class="card__meta">${coachStatusLabel}</span>
+      </div>
+      <p class="fine">Diet and allergen rules for “What fits?”. Suggestions use one realistic serving and never change your target.</p>
+      <div class="chips chips--wrap">
+        ${coachRules.length ? coachRules.map((rule) => `<span class="chip chip--static">${escapeHtml(rule)}</span>`).join('') : '<span class="chip chip--static">No rules selected</span>'}
+      </div>
+      ${coachGate.blocks.length ? `<p class="fine fine--warn">${escapeHtml(coachGate.blocks[0].message)}</p>` : ''}
+      ${!coachGate.blocks.length && coachGate.cautions.length ? `<p class="fine fine--warn">${escapeHtml(coachGate.cautions[0].message)}</p>` : ''}
+      <button class="btn btn--ghost btn--block" type="button" data-coach-setup>${coach.status === 'unset' ? 'Set up food coach' : 'Edit food rules'}</button>
     </section>
 
     <section class="card" aria-label="Meals and budget">
@@ -323,6 +356,7 @@ export function renderSettings(host: HTMLElement): void {
   });
   host.querySelector('#import')?.addEventListener('click', importData);
   host.querySelector('#manage-foods')?.addEventListener('click', openFoodsSheet);
+  host.querySelector('[data-coach-setup]')?.addEventListener('click', openCoachSetupSheet);
 
   host.querySelectorAll<HTMLInputElement>('[data-habit]').forEach((input) => {
     input.addEventListener('change', () => {

@@ -18,15 +18,20 @@ import {
   addEntryFromFood,
   addWater,
   addWorkout,
+  allFoods,
   burnedFor,
+  coachSafety,
   duplicateEntry,
   endFast,
   entriesForMeal,
   fastsSorted,
+  findFood,
   getState,
   latestWeight,
   loadSampleDay,
+  logPlate,
   noteFor,
+  recipeById,
   removeEntries,
   removeEntry,
   removeWorkout,
@@ -43,12 +48,14 @@ import {
 } from '../lib/store';
 import { confirmSheet, icon, toast } from '../ui/dom';
 import { openActivitySheet } from '../ui/sheets/activity';
+import { openCoachSetupSheet } from '../ui/sheets/coach';
 import { openFoodSheet } from '../ui/sheets/food';
 import { openNoteSheet } from '../ui/sheets/note';
 import { openPlateSheet } from '../ui/sheets/plate';
 import { openRepeatSheet } from '../ui/sheets/repeat';
 import { openScanSheet } from '../ui/sheets/scan';
 import { openWeightSheet } from '../ui/sheets/weight';
+import { whatFits } from '../lib/coach/whatFits';
 
 const RING_R = 56;
 const RING_C = 2 * Math.PI * RING_R;
@@ -113,6 +120,87 @@ export function renderToday(host: HTMLElement, date: string, go: (date: string) 
   const usualMeal = mealForNow();
   // The strip is a today tool: on a past day it would suggest logging there.
   const usual = date === today ? usualFoods(usualMeal, 5) : [];
+  const coach = state.settings.coach;
+  const coachGate = coachSafety();
+  const coachMealKcal = entriesForMeal(date, usualMeal).reduce((sum, item) => sum + item.kcal, 0);
+  const coachResult =
+    date === today && coach.status === 'active' && coachGate.allowed
+      ? whatFits({
+          foods: allFoods().filter((food) => food.cat !== 'recipes'),
+          recipes: state.recipes,
+          plates: state.plates,
+          lookup: { food: findFood, recipe: recipeById },
+          overrides: coach.overrides,
+          restrictions: coach.restrictions,
+          dailyRemaining: remaining,
+          mealRemaining: (mealBudget[MEALS.indexOf(usualMeal)] ?? 0) - coachMealKcal,
+          limit: 3,
+        })
+      : null;
+  let coachCard = '';
+  if (date === today) {
+    if (coach.status === 'unset') {
+      coachCard = `
+        <section class="card coach-card" aria-label="Food coach">
+          <div class="card__head">
+            <h2 class="card__title">${icon('check', 16)} What fits?</h2>
+            <span class="card__meta">coach off</span>
+          </div>
+          <p class="coach-card__lead">Set your diet and allergens once. Fuel will suggest a realistic serving that fits the calories left — without guessing about ingredients.</p>
+          <button class="btn btn--primary btn--block" type="button" data-coach-setup>Set up food coach</button>
+        </section>`;
+    } else if (coach.status === 'paused') {
+      coachCard = `
+        <section class="card coach-card" aria-label="Food coach">
+          <div class="card__head">
+            <h2 class="card__title">${icon('check', 16)} What fits?</h2>
+            <span class="card__meta">paused</span>
+          </div>
+          <p class="coach-card__lead">Your food rules are saved. Resume when you want budget-aware suggestions again.</p>
+          <button class="btn btn--ghost btn--block" type="button" data-coach-setup>${icon('sliders', 16)} Review and resume</button>
+        </section>`;
+    } else if (coach.status === 'blocked' || !coachGate.allowed) {
+      coachCard = `
+        <section class="card coach-card" aria-label="Food coach">
+          <div class="card__head">
+            <h2 class="card__title">${icon('check', 16)} What fits?</h2>
+            <span class="card__meta">safety hold</span>
+          </div>
+          <p class="coach-card__lead">${escapeHtml(coachGate.blocks[0]?.message ?? 'The coach is paused for safety.')}</p>
+          <button class="btn btn--ghost btn--block" type="button" data-coach-setup>Review setup</button>
+        </section>`;
+    } else if (coachResult) {
+      const candidates = coachResult.candidates;
+      coachCard = `
+        <section class="card coach-card" aria-label="What fits">
+          <div class="card__head">
+            <h2 class="card__title">${icon('check', 16)} What fits?</h2>
+            <span class="card__meta">${coachResult.fitCount} ${coachResult.fitCount === 1 ? 'option' : 'options'}</span>
+          </div>
+          <p class="coach-card__lead">One realistic serving that fits your remaining budget for ${MEAL_LABEL[usualMeal].toLowerCase()} and passes every food rule.</p>
+          ${coachGate.maintainOnly && coachGate.cautions[0] ? `<p class="fine fine--warn">${escapeHtml(coachGate.cautions[0].message)}</p>` : ''}
+          ${
+            candidates.length
+              ? `<ul class="coach-list">${candidates
+                  .map(
+                    (candidate) => `<li class="coach-item">
+                      <div class="coach-item__main">
+                        <span class="coach-item__name">${escapeHtml(candidate.name)}</span>
+                        <span class="coach-item__meta">${candidate.servingGrams > 0 ? `${escapeHtml(formatPortion(candidate.servingGrams, state.settings.profile.units))} · ` : ''}${fmtKcal(candidate.macros.kcal)} kcal · ${fmtG(candidate.macros.p)} P · ${fmtG(candidate.macros.c)} C · ${fmtG(candidate.macros.f)} F</span>
+                      </div>
+                      <button class="btn btn--primary btn--sm" type="button" data-coach-add="${escapeHtml(candidate.key)}">Add</button>
+                    </li>`
+                  )
+                  .join('')}</ul>`
+              : `<p class="coach-card__empty">Nothing in your food list fits both the remaining budget and every rule. Try a smaller logged portion, or review your target.</p>`
+          }
+          <div class="coach-card__foot">
+            <span>${coachGate.maintainOnly ? 'Maintenance-only' : 'Your rules are on'}</span>
+            <button class="linkbtn" type="button" data-coach-setup>Edit rules</button>
+          </div>
+        </section>`;
+    }
+  }
   const earliestEntry = state.entries.length
     ? state.entries.reduce((min, entry) => (entry.date < min ? entry.date : min), state.entries[0].date)
     : null;
@@ -238,6 +326,8 @@ export function renderToday(host: HTMLElement, date: string, go: (date: string) 
         </div>
       </div>
     </section>
+
+    ${coachCard}
 
     <section class="card wellness" aria-label="Daily habits">
       <div class="wellness__row">
@@ -411,6 +501,38 @@ export function renderToday(host: HTMLElement, date: string, go: (date: string) 
     </div>`;
 
   const query = <T extends Element>(selector: string) => host.querySelector<T>(selector);
+
+  host.querySelectorAll<HTMLButtonElement>('[data-coach-setup]').forEach((button) => {
+    button.addEventListener('click', openCoachSetupSheet);
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-coach-add]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const candidate = coachResult?.candidates.find((item) => item.key === button.dataset.coachAdd);
+      if (!candidate) return;
+      if (candidate.kind === 'plate') {
+        const entries = logPlate(candidate.sourceId, date, usualMeal);
+        if (!entries.length) return;
+        const kcal = entries.reduce((sum, entry) => sum + entry.kcal, 0);
+        toast(`${candidate.name} added · ${fmtKcal(kcal)} kcal`, {
+          label: 'Undo',
+          run: () => {
+            removeEntries(entries.map((entry) => entry.id));
+            toast('Removed');
+          },
+        });
+        return;
+      }
+      if (!candidate.food) return;
+      const entry = addEntryFromFood(candidate.food, candidate.servingGrams, date, usualMeal);
+      toast(`${candidate.name} added · ${fmtKcal(entry.kcal)} kcal`, {
+        label: 'Undo',
+        run: () => {
+          removeEntry(entry.id);
+          toast('Removed');
+        },
+      });
+    });
+  });
 
   host.querySelectorAll<HTMLButtonElement>('[data-water]').forEach((button) => {
     button.addEventListener('click', () => {

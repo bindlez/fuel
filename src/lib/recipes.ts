@@ -17,6 +17,8 @@ export interface Recipe {
   servings: number;
   ingredients: RecipeIngredient[];
   createdAt: number;
+  /** `unknown` for legacy or imported recipes; only complete recipes are coachable. */
+  restrictionTrust?: 'complete' | 'unknown';
 }
 
 export type FoodLookup = (id: string) => Food | undefined;
