@@ -56,8 +56,10 @@ export function recipeNutrition(
   for (const ingredient of recipe.ingredients) {
     const amount = ingredient.grams;
     if (!Number.isFinite(amount) || amount <= 0) continue;
+    // Fail closed: a recipe with a missing ingredient is not the dish its name
+    // promises. It must be repaired before it can be logged or suggested.
     const food = lookup(ingredient.foodId);
-    if (!food) continue;
+    if (!food) return null;
     const k = amount / 100;
     grams += amount;
     kcal += food.kcal * k;
@@ -84,7 +86,7 @@ export function recipeNutrition(
 
 /**
  * A recipe as a loggable Food: per-100 g values, with one default serving.
- * Returning null means it has no resolvable ingredients and cannot be logged.
+ * Returning null means it has an unresolved ingredient and cannot be logged.
  */
 export function recipeFood(recipe: Recipe, lookup: FoodLookup): Food | null {
   const nutrition = recipeNutrition(recipe, lookup);

@@ -3,8 +3,10 @@ import { addDays, daysBetween, longDate, monthDay, todayKey } from '../lib/date'
 import { goalProjection, weightTrend } from '../lib/trend';
 import { buildInsights } from '../lib/insights';
 import { escapeHtml, kcal as fmtKcal, grams as fmtG, kg as fmtKg, kgToLb, pct } from '../lib/format';
-import { estimatedMaintenance } from '../lib/nutrition';
+import { estimatedMaintenance, withinCalorieTarget } from '../lib/nutrition';
 import {
+  clearCoachReview,
+  coachWeeklyReview,
   fastsSorted,
   getState,
   latestMeasurement,
@@ -12,6 +14,7 @@ import {
   weeklyBudget,
   latestVitals,
   measurementsSorted,
+  recordCoachReview,
   series,
   streak,
   strengthSorted,
@@ -20,7 +23,8 @@ import {
   waterFor,
   weightsSorted,
 } from '../lib/store';
-import { icon } from '../ui/dom';
+import { WEEKLY_CHANGE_TITLE } from '../lib/coach/weeklyReview';
+import { icon, toast } from '../ui/dom';
 import { openMeasurementSheet } from '../ui/sheets/measurement';
 import { openVitalsSheet } from '../ui/sheets/vitals';
 import { openWeightSheet } from '../ui/sheets/weight';
@@ -35,6 +39,43 @@ const MEASURE_FIELDS = [
 
 export function renderProgress(host: HTMLElement, days: 7 | 30, setDays: (days: 7 | 30) => void): void {
   const target = targets();
+  // The review covers the last completed Monday–Sunday week and is offered
+  // once per calendar week. A dismissal keeps a compact line with a way back,
+  // so a misclick is recoverable after the Undo toast has gone.
+  const coachReview = coachWeeklyReview();
+  const reviewDecision = coachReview?.decision ?? null;
+  const staleReview = coachReview?.stale ?? null;
+  const reviewCard = coachReview
+    ? `<section class="card coach-review" aria-label="Weekly coach review">
+         <div class="card__head">
+           <h2 class="card__title">${icon('check', 16)} One change this week</h2>
+           <span class="card__meta">${escapeHtml(monthDay(coachReview.review.week))}–${escapeHtml(monthDay(coachReview.review.weekEnd))}</span>
+         </div>
+         ${
+           staleReview
+             ? `<p class="fine fine--warn">The review changed since you chose “${escapeHtml(WEEKLY_CHANGE_TITLE[staleReview.code])}”. This is the updated suggestion.</p>`
+             : ''
+         }
+         ${
+           reviewDecision?.decision === 'accepted'
+             ? `<p class="coach-review__done">${icon('check', 14)} Chosen: <b>${escapeHtml(WEEKLY_CHANGE_TITLE[reviewDecision.code])}</b></p>
+                <p class="coach-review__detail">${escapeHtml(coachReview.review.change.detail)}</p>
+                <p class="coach-review__detail">Keep it for the week, then review again. Nothing was changed for you.</p>
+                <button class="linkbtn coach-review__reset" type="button" data-review-reset>Change my mind</button>`
+             : reviewDecision?.decision === 'dismissed'
+               ? `<p class="coach-review__done">Set aside: <b>${escapeHtml(WEEKLY_CHANGE_TITLE[reviewDecision.code])}</b></p>
+                  <button class="linkbtn coach-review__reset" type="button" data-review-reset>Change my mind</button>`
+               : `<p class="coach-review__title">${escapeHtml(coachReview.review.change.title)}</p>
+                  <p class="coach-review__detail">${escapeHtml(coachReview.review.change.detail)}</p>
+                  <p class="coach-review__evidence">${escapeHtml(coachReview.review.change.evidence)}</p>
+                  <div class="row row--wrap">
+                    <button class="btn btn--primary btn--sm" type="button" data-review-accept>Choose this change</button>
+                    <button class="btn btn--ghost btn--sm" type="button" data-review-dismiss>Not this week</button>
+                  </div>`
+         }
+         <p class="fine fine--dim">One suggestion a week from last week’s log, compared with your current targets. Not medical advice. The coach never changes your target; it only moves when you edit your profile, log a weight, or set it yourself.</p>
+       </section>`
+    : '';
   const data = series(todayKey(), days);
   const logged = data.filter((day) => day.logged);
   const insights = buildInsights({
@@ -61,7 +102,7 @@ export function renderProgress(host: HTMLElement, days: 7 | 30, setDays: (days: 
     cSum += day.totals.c;
     fSum += day.totals.f;
     fiberSum += day.totals.fiber;
-    if (Math.abs(day.totals.kcal - target.kcal) <= target.kcal * 0.1) onTarget++;
+    if (withinCalorieTarget(day.totals.kcal, target.kcal)) onTarget++;
   }
   const denominator = Math.max(1, logged.length);
   const avgKcal = logged.length ? kcalSum / logged.length : 0;
@@ -125,8 +166,8 @@ export function renderProgress(host: HTMLElement, days: 7 | 30, setDays: (days: 
   const streakDays = streak();
   const week = series(todayKey(), 7);
   const weekLogged = week.filter((day) => day.logged);
-  const weekOnTarget = weekLogged.filter(
-    (day) => Math.abs(day.totals.kcal - target.kcal) <= target.kcal * 0.1
+  const weekOnTarget = weekLogged.filter((day) =>
+    withinCalorieTarget(day.totals.kcal, target.kcal)
   ).length;
   const weekStart = addDays(todayKey(), -6);
   const weekStrength = strengthSorted().filter((session) => session.date >= weekStart);
@@ -272,6 +313,8 @@ export function renderProgress(host: HTMLElement, days: 7 | 30, setDays: (days: 
       ${weekly ? `<p class="week-balance ${weekly.balance < 0 ? 'is-over' : ''}">Weekly budget · <b>${weekly.balance < 0 ? `${fmtKcal(-weekly.balance)} over` : `${fmtKcal(weekly.balance)} left`}</b> of ${fmtKcal(weekly.target)} · ${escapeHtml(monthDay(weekly.start))}–${escapeHtml(monthDay(weekly.end))}${getState().settings.habits.exerciseCredit ? ' · includes training' : ''}</p>` : ''}
       <p class="review__estimate">${maintenance ? `Estimated maintenance <b>${fmtKcal(maintenance)} kcal</b> — your target is ${target.kcal > maintenance ? `${fmtKcal(target.kcal - maintenance)} below` : target.kcal < maintenance ? `${fmtKcal(maintenance - target.kcal)} above` : 'right on it'}.` : 'Maintenance estimate appears after 10 logged days and two weigh-ins across 28 days.'}</p>
     </section>
+
+    ${reviewCard}
 
     ${
       insights.length
@@ -463,6 +506,33 @@ export function renderProgress(host: HTMLElement, days: 7 | 30, setDays: (days: 
 
   host.querySelectorAll<HTMLButtonElement>('[data-range]').forEach((button) => {
     button.addEventListener('click', () => setDays(Number(button.dataset.range) === 7 ? 7 : 30));
+  });
+
+  // The decision replaces this card, so focus would otherwise fall to BODY.
+  // Wait one task for the repaint, then land on the control that now exists.
+  const focusAfterReview = (selector: string): void => {
+    window.setTimeout(() => host.querySelector<HTMLElement>(selector)?.focus(), 0);
+  };
+  host.querySelector('[data-review-accept]')?.addEventListener('click', () => {
+    if (!recordCoachReview('accepted')) return;
+    focusAfterReview('[data-review-reset]');
+    toast('One change chosen for this week', {
+      label: 'Undo',
+      run: () => clearCoachReview(),
+    });
+  });
+  host.querySelector('[data-review-dismiss]')?.addEventListener('click', () => {
+    if (!recordCoachReview('dismissed')) return;
+    focusAfterReview('[data-review-reset]');
+    toast('No change this week', {
+      label: 'Undo',
+      run: () => clearCoachReview(),
+    });
+  });
+  host.querySelector('[data-review-reset]')?.addEventListener('click', () => {
+    if (!clearCoachReview()) return;
+    focusAfterReview('[data-review-accept]');
+    toast('Review restored');
   });
 
   host.querySelector('[data-log-weight]')?.addEventListener('click', () =>

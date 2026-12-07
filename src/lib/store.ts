@@ -25,16 +25,21 @@ import { recipeFood, type Recipe, type RecipeIngredient } from './recipes';
 import { normalizeBarcode } from './barcode';
 import { evaluateCoachSafety, type SafetyResult } from './coach/safety';
 import {
+  resolveFoodRestrictions,
   sanitizeOverrides,
   sanitizeStoredRestrictions,
 } from './coach/restrictions';
 import {
   isAllergenId,
   isDietId,
+  isWeeklyChangeCode,
+  type CoachReview,
   type CoachSettings,
   type CoachStatus,
   type StoredRestrictions,
 } from './coach/types';
+import { weeklyReview, type WeeklyReview } from './coach/weeklyReview';
+import { recipeRebuildReport, type RecipeRebuildReport } from './coach/rebuild';
 
 export type Meal = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 
@@ -268,6 +273,26 @@ export function defaultCoachSettings(): CoachSettings {
   };
 }
 
+const COACH_WEEK_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function sanitizeCoachReview(raw: unknown): CoachReview | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const value = raw as Partial<CoachReview>;
+  if (typeof value.week !== 'string' || !COACH_WEEK_RE.test(value.week)) return undefined;
+  if (!isWeeklyChangeCode(value.code)) return undefined;
+  if (value.decision !== 'accepted' && value.decision !== 'dismissed') return undefined;
+  const basis =
+    typeof value.basis === 'string' && value.basis.length > 0 && value.basis.length <= 600
+      ? value.basis
+      : undefined;
+  return {
+    week: value.week,
+    code: value.code,
+    decision: value.decision,
+    ...(basis ? { basis } : {}),
+  };
+}
+
 function sanitizeCoach(raw: unknown): CoachSettings {
   const base = defaultCoachSettings();
   if (!raw || typeof raw !== 'object') return base;
@@ -286,11 +311,13 @@ function sanitizeCoach(raw: unknown): CoachSettings {
   const allergens = Array.isArray(value.restrictions?.allergens)
     ? [...new Set(value.restrictions.allergens.filter(isAllergenId))]
     : [];
+  const review = sanitizeCoachReview(value.review);
   return {
     status,
     restrictions: { diet, allergens },
     medicalCaution: value.medicalCaution === true,
     overrides: sanitizeOverrides(value.overrides),
+    ...(review ? { review } : {}),
   };
 }
 
@@ -409,29 +436,21 @@ export function migrate(raw: unknown): AppState {
     ? data.customFoods.filter(isFood).map(sanitizeFood)
     : [];
   const customIds = new Set(customFoods.map((food) => food.id));
-  // An unresolvable recipe cannot be logged, so an ingredient must point at a
-  // built-in or a custom food carried in the same payload.
+  // A missing food is kept on the ingredient list so the recipe can be
+  // repaired, never silently shortened into a different dish. It cannot be
+  // logged while unresolved, and it is never trusted by the coach.
   const recipes = Array.isArray(data.recipes)
     ? dedupeRecipes(
         data.recipes
           .filter(isRecipe)
           .map(sanitizeRecipe)
           .map((recipe) => {
-            const ingredients = recipe.ingredients.filter(
+            const resolvable = recipe.ingredients.every(
               (item) => FOOD_BY_ID.has(item.foodId) || customIds.has(item.foodId)
             );
             const restrictionTrust: Recipe['restrictionTrust'] =
-              recipe.restrictionTrust === 'complete' &&
-              ingredients.length === recipe.ingredients.length
-                ? 'complete'
-                : 'unknown';
-            return {
-              ...recipe,
-              ingredients,
-              // Losing an imported ingredient means the original dish is no
-              // longer fully known. Keep the recipe out of the coach.
-              restrictionTrust,
-            };
+              resolvable && recipe.restrictionTrust === 'complete' ? 'complete' : 'unknown';
+            return { ...recipe, restrictionTrust };
           })
           .filter((recipe) => recipe.ingredients.length > 0)
       )
@@ -1078,9 +1097,9 @@ function recipeFromInput(
   input: RecipeInput,
   id: string,
   createdAt: number,
-  restrictionTrust: Recipe['restrictionTrust'] = 'complete'
+  restrictionTrust: Recipe['restrictionTrust'],
+  ingredients: RecipeIngredient[]
 ): Recipe | null {
-  const ingredients = mergeRecipeIngredients(input.ingredients);
   if (!ingredients.length) return null;
   return {
     id,
@@ -1093,7 +1112,12 @@ function recipeFromInput(
 }
 
 export function addRecipe(input: RecipeInput): Recipe | null {
-  const recipe = recipeFromInput(input, `recipe-${uid()}`, Date.now());
+  const ingredients = mergeRecipeIngredients(input.ingredients);
+  // A new recipe is confirmed for the coach only when every ingredient it
+  // actually keeps has a complete tag set. A composite start becomes an
+  // explicit Coach check instead of a false claim of readiness.
+  const trust = ingredientsFullyTagged(ingredients) ? 'complete' : 'unknown';
+  const recipe = recipeFromInput(input, `recipe-${uid()}`, Date.now(), trust, ingredients);
   if (!recipe) return null;
   state.recipes.push(recipe);
   invalidateFoods();
@@ -1101,13 +1125,34 @@ export function addRecipe(input: RecipeInput): Recipe | null {
   return recipe;
 }
 
+function ingredientsFullyTagged(ingredients: RecipeIngredient[]): boolean {
+  if (!ingredients.length) return false;
+  return ingredients.every((item) => {
+    const food = ingredientFood(item.foodId);
+    return Boolean(food && resolveFoodRestrictions(food, state.settings.coach.overrides).complete);
+  });
+}
+
 export function updateRecipe(id: string, input: RecipeInput): Recipe | null {
   const index = state.recipes.findIndex((recipe) => recipe.id === id);
   if (index < 0) return null;
-  // Editing a legacy recipe does not rebuild its ingredient trust. Phase two
-  // owns the explicit rebuild flow; until then it must stay excluded.
-  const trust = state.recipes[index].restrictionTrust === 'complete' ? 'complete' : 'unknown';
-  const recipe = recipeFromInput(input, id, state.recipes[index].createdAt, trust);
+  const existing = state.recipes[index];
+  const merged = mergeRecipeIngredients(input.ingredients);
+  if (!merged.length) return null;
+  // Trust belongs to the ingredient list that was confirmed. A name or serving
+  // edit keeps it; changing the list returns the recipe to the explicit Coach
+  // check, even when every new ingredient happens to be fully tagged.
+  const listChanged =
+    merged.length !== existing.ingredients.length ||
+    merged.some((item, index) => {
+      const before = existing.ingredients[index];
+      return !before || before.foodId !== item.foodId || before.grams !== item.grams;
+    });
+  const trust =
+    !listChanged && existing.restrictionTrust === 'complete' && ingredientsFullyTagged(merged)
+      ? 'complete'
+      : 'unknown';
+  const recipe = recipeFromInput(input, id, existing.createdAt, trust, merged);
   if (!recipe) return null;
   state.recipes[index] = recipe;
   invalidateFoods();
@@ -2164,6 +2209,134 @@ export function setCoachOverride(foodId: string, tags: StoredRestrictions | null
   commit();
 }
 
+/**
+ * The completed week’s one change, plus this week’s decision if one was made.
+ * A paused, blocked or unset coach has no review at all.
+ */
+export function coachWeeklyReview(
+  today = todayKey()
+): { review: WeeklyReview; decision: CoachReview | null; stale: CoachReview | null } | null {
+  if (state.settings.coach.status !== 'active' || !coachSafety().allowed) return null;
+  const review = weeklyReview({
+    today,
+    entries: state.entries,
+    targets: targets(),
+    mealSplit: state.settings.habits.mealSplit,
+    // A food retrospective uses the same base target as Insights and the
+    // Progress adherence tile, not Today's training-credited ring.
+  });
+  const saved = state.settings.coach.review;
+  let decision: CoachReview | null = null;
+  let stale: CoachReview | null = null;
+  if (saved && saved.week === review.week) {
+    // A dismissal is a decision for the week, even if the underlying numbers
+    // move. An acceptance is tied to the change and evidence that were shown:
+    // if either changed, the old acceptance is stale and the current suggestion
+    // must be offered again. A decision saved before evidence was stored keeps
+    // working when its code still matches.
+    const sameBasis = saved.basis === undefined || saved.basis === review.change.evidence;
+    if (saved.decision === 'dismissed' || (saved.code === review.change.code && sameBasis)) {
+      decision = saved;
+    } else {
+      stale = saved;
+    }
+  }
+  return { review, decision, stale };
+}
+
+/**
+ * Record the user’s choice for this week’s change. It only stores a decision:
+ * no target, habit or diary value is edited. Returns null when there is no
+ * active review or this week already has a decision.
+ */
+export function recordCoachReview(
+  decision: CoachReview['decision'],
+  today = todayKey()
+): WeeklyReview | null {
+  const pending = coachWeeklyReview(today);
+  if (!pending || pending.decision) return null;
+  state.settings.coach.review = {
+    week: pending.review.week,
+    code: pending.review.change.code,
+    decision,
+    basis: pending.review.change.evidence,
+  };
+  commit();
+  return pending.review;
+}
+
+/**
+ * Remove this week’s decision, reopening the review. Used by Undo after an
+ * accidental accept or dismiss; it never touches a target or a diary row.
+ */
+export function clearCoachReview(today = todayKey()): boolean {
+  const saved = state.settings.coach.review;
+  if (!saved) return false;
+  const pending = coachWeeklyReview(today);
+  if (!pending || saved.week !== pending.review.week) return false;
+  delete state.settings.coach.review;
+  commit();
+  return true;
+}
+
+/** A compact, shared answer for every coach-check entry point. */
+export interface RecipeCoachStatus {
+  checked: boolean;
+  listConfirmed: boolean;
+  tagsComplete: boolean;
+  missing: number;
+  missingFoods: number;
+}
+
+export function recipeCoachStatus(id: string): RecipeCoachStatus | null {
+  const report = recipeRebuildReportFor(id);
+  if (!report) return null;
+  return {
+    checked: report.listConfirmed && report.tagsComplete,
+    listConfirmed: report.listConfirmed,
+    tagsComplete: report.tagsComplete,
+    missing: report.unresolved.length,
+    // A deleted food cannot be tagged. The builder must offer an edit, not a
+    // tag decision that can never succeed.
+    missingFoods: report.ingredients.filter((item) => !item.exists).length,
+  };
+}
+
+/** Inspect one saved recipe through the same resolver “What fits?” uses. */
+export function recipeRebuildReportFor(id: string): RecipeRebuildReport | null {
+  const recipe = recipeById(id);
+  if (!recipe) return null;
+  return recipeRebuildReport(
+    recipe,
+    { food: ingredientFood, recipe: recipeById },
+    state.settings.coach.overrides,
+    state.settings.coach.restrictions
+  );
+}
+
+/**
+ * Explicitly confirm a legacy recipe’s ingredient list for the coach. It only
+ * succeeds when every ingredient has a complete tag set; an unresolved one
+ * leaves the recipe excluded and returns the report so the UI can explain why.
+ */
+export function rebuildRecipeRestrictions(
+  id: string
+): { ok: boolean; report: RecipeRebuildReport; reason?: 'unresolved' | 'not-found' } | null {
+  const report = recipeRebuildReportFor(id);
+  if (!report) return null;
+  // Tag completeness is checked before list trust: a confirmed list with an
+  // untagged ingredient is still not a usable coach recipe.
+  if (!report.tagsComplete) return { ok: false, report, reason: 'unresolved' };
+  if (report.listConfirmed) return { ok: true, report };
+  if (!report.canConfirm) return { ok: false, report, reason: 'unresolved' };
+  const index = state.recipes.findIndex((recipe) => recipe.id === id);
+  if (index < 0) return { ok: false, report, reason: 'not-found' };
+  state.recipes[index] = { ...state.recipes[index], restrictionTrust: 'complete' };
+  invalidateFoods();
+  commit();
+  return { ok: true, report: recipeRebuildReportFor(id) ?? report };
+}
+
 export function updateProfile(patch: Partial<Profile>, silent = false): void {
   Object.assign(state.settings.profile, patch);
   commit({ silent });
@@ -2445,12 +2618,17 @@ export function mergeState(raw: unknown, dryRun = false): MergeCounts {
   const recipeIds = new Set(recipes.map((recipe) => recipe.id));
   for (const recipe of incoming.recipes) {
     if (recipeIds.has(recipe.id)) continue;
+    // Keep an imported recipe even when a food is missing: the ingredient list
+    // is the only way the user can see what needs repairing. It stays out of
+    // the log and the coach until it is fixed.
     const resolvable = recipe.ingredients.every(
       (item) => FOOD_BY_ID.has(item.foodId) || customIds.has(item.foodId)
     );
-    if (!resolvable) continue;
     recipeIds.add(recipe.id);
-    recipes.push(recipe);
+    recipes.push({
+      ...recipe,
+      restrictionTrust: resolvable ? recipe.restrictionTrust : 'unknown',
+    });
     other++;
   }
 

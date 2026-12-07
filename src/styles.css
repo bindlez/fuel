@@ -2484,7 +2484,16 @@ ul {
   padding: 7px 8px 7px 10px;
   border: 1px solid var(--line-soft);
   border-radius: 11px;
-  background: #0b0e10;
+  background: var(--surface-2);
+}
+
+.ingredient--missing {
+  grid-template-columns: minmax(0, 1fr) 44px;
+  border-color: var(--amber);
+}
+
+.ingredient--missing .ingredient__name {
+  color: var(--amber);
 }
 
 .ingredient .iconbtn {
@@ -2507,7 +2516,7 @@ ul {
   font-style: normal;
   font-size: 10px;
   font-weight: 400;
-  color: var(--dim);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2524,7 +2533,7 @@ ul {
   padding: 0 5px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #080a0b;
+  background: var(--surface);
   color: var(--text);
   font-size: 15px;
   text-align: right;
@@ -2573,7 +2582,7 @@ ul {
   margin-top: 4px;
   font-style: normal;
   font-size: 10.5px;
-  color: var(--dim);
+  color: var(--muted);
 }
 
 .recipe__actions {
@@ -4743,6 +4752,17 @@ html[data-theme="light"] .range::-webkit-slider-thumb {
   color: var(--dim);
 }
 
+.coach-card__foot--wrap {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.coach-card__links {
+  display: flex;
+  gap: 10px;
+  margin-left: auto;
+}
+
 .coach-setup .section-label {
   margin-top: 16px;
 }
@@ -4805,4 +4825,293 @@ html[data-theme="light"] .range::-webkit-slider-thumb {
   .coach-allergens {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+}
+
+/* --------------------------------------------------- weekly coach review -- */
+
+.coach-review {
+  margin-top: 12px;
+}
+
+.coach-review__title {
+  margin: 0 0 5px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.coach-review__detail {
+  margin: 0 0 9px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.coach-review__evidence {
+  margin: 0 0 11px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--line);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.coach-review__done {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.coach-review__done svg {
+  flex: none;
+  color: var(--lime);
+}
+
+.coach-review .fine {
+  margin-bottom: 0;
+}
+
+.coach-review__reset {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  margin: 2px 0 8px;
+  padding: 6px 0;
+}
+
+/* -------------------------------------------------------- recipe trust -- */
+
+.recipe__coach-note {
+  margin: 12px 0 0;
+}
+
+.result__flag {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  font-style: normal;
+  font-weight: 500;
+  color: var(--amber);
+}
+
+.recipe-coach {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.recipe-coach.is-warn {
+  border-color: rgba(255, 186, 80, 0.28);
+  background: rgba(255, 186, 80, 0.05);
+}
+
+.recipe-coach__text {
+  min-width: 0;
+}
+
+.recipe-coach__text b {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.recipe-coach__text span {
+  display: block;
+  margin-top: 3px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.recipe-coach .linkbtn {
+  flex: none;
+  padding-top: 1px;
+}
+
+.trust-list {
+  display: grid;
+  gap: 0;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line-soft);
+}
+
+.trust-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.trust-row__main {
+  min-width: 0;
+  flex: 1;
+}
+
+.trust-row__name {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.trust-row__meta {
+  display: block;
+  margin-top: 3px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.trust-row__conflict {
+  display: block;
+  margin-top: 4px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--amber);
+}
+
+.trust-row__ok {
+  flex: none;
+  margin-top: 1px;
+  padding: 2px 7px;
+  border: 1px solid var(--lime-line);
+  border-radius: 999px;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.trust-tag {
+  flex: none;
+  max-width: 46%;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.trust-tag summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap);
+  padding: 6px 10px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--text);
+  cursor: pointer;
+  list-style: none;
+}
+
+.trust-tag summary::-webkit-details-marker {
+  display: none;
+}
+
+.trust-tag summary::after {
+  content: '+';
+  margin-left: 6px;
+  color: var(--dim);
+}
+
+.trust-tag[open] {
+  max-width: none;
+  flex: 1 1 100%;
+  width: auto;
+}
+
+.trust-tag[open] summary::after {
+  content: '−';
+}
+
+.trust-tag__form {
+  padding: 2px 10px 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.trust-tag__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+  margin-bottom: 8px;
+}
+
+@media (min-width: 560px) {
+  .trust-tag__grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.trust-tag__grid .field__label {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.trust-tag__form .fine--dim {
+  color: var(--muted);
+}
+
+/* A two-column allergen grid keeps the form short, but at 320 px the native
+   select needs the full width to show “Not checked” without clipping. */
+@media (max-width: 380px) {
+  .trust-tag__grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Recipe rows carry management actions, so give the name a full line and drop
+   the actions beneath it rather than squeezing three 44px targets beside it. */
+.result--recipe {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  padding-top: 2px;
+}
+
+.result--recipe .result__main {
+  flex: 1 1 0;
+}
+
+.result--recipe .result__kcal {
+  flex: none;
+  padding-top: 12px;
+}
+
+.result__actions {
+  display: flex;
+  flex: 1 1 100%;
+  justify-content: flex-end;
+  gap: 2px;
+  margin: -4px 2px 2px 0;
+}
+
+.result__add--coach {
+  color: var(--amber);
+}
+
+/* The weekly decision is a real choice, not a small tertiary link. */
+.coach-review .btn {
+  min-height: var(--tap);
+}
+
+.coach-card__foot .linkbtn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 2px;
 }

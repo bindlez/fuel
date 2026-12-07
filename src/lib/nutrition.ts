@@ -31,6 +31,15 @@ export interface Targets {
   fiber: number;
 }
 
+/**
+ * The one adherence rule shared by the weekly review, Insights and Progress.
+ * A day is on target within 10% of the base calorie target — never a
+ * training-credited daily budget.
+ */
+export function withinCalorieTarget(kcal: number, target: number): boolean {
+  return target > 0 && Math.abs(kcal - target) <= target * 0.1;
+}
+
 export const ACTIVITY_LABEL: Record<ActivityKey, string> = {
   sedentary: 'Sedentary — desk job, little exercise',
   light: 'Light — 1–3 sessions a week',

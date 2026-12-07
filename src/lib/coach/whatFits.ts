@@ -2,14 +2,14 @@
  * Candidate builder and ranking for “What fits?”. Everything here is pure:
  * the caller supplies foods, recipes, plates, the live lookup and the current
  * calorie allowance. A candidate must fit one realistic serving in both the
- * daily and meal budgets, and it must pass every active restriction.
+ * daily and meal budgets, pass every active restriction, and — for recipes and
+ * plates — have a complete ingredient tag set even when no rules are active.
  */
 import type { Food } from '../../data/foods';
 import { scaleFood, type Macro } from '../nutrition';
 import { recipeFood, type Recipe } from '../recipes';
 import type { Plate } from '../store';
 import {
-  candidateAllowed,
   exclusionReasons,
   resolveFoodRestrictions,
   resolvePlateRestrictions,
@@ -37,6 +37,14 @@ export interface WhatFitsCandidate {
   food?: Food;
 }
 
+/** Why a compound cannot be judged, kept separate from rule exclusions. */
+export type CompoundBlockReason = 'unchecked' | 'unconfirmed' | 'unresolved';
+
+export interface CompoundBlock {
+  key: string;
+  reason: CompoundBlockReason;
+}
+
 export interface CandidateSources {
   foods: Food[];
   recipes: Recipe[];
@@ -48,6 +56,54 @@ export interface CandidateSources {
 function candidateMacros(food: Food): { grams: number; macros: Macro } {
   const grams = Math.max(1, Math.round(food.sg));
   return { grams, macros: scaleFood(food, grams) };
+}
+
+/**
+ * How a recipe stands before any diet rule is applied: a resolved recipe needs
+ * no block; a fully tagged legacy recipe needs one confirmation; a composite
+ * or untagged ingredient needs tag decisions; a deleted food cannot be checked.
+ */
+function recipeTagState(
+  recipe: Recipe,
+  lookup: RestrictionLookup,
+  overrides: Record<string, StoredRestrictions>
+): 'ready' | CompoundBlockReason {
+  if (!recipe.ingredients.length) return 'unresolved';
+  let unchecked = false;
+  for (const ingredient of recipe.ingredients) {
+    const food = lookup.food(ingredient.foodId);
+    if (!food) return 'unresolved';
+    if (!resolveFoodRestrictions(food, overrides).complete) unchecked = true;
+  }
+  if (unchecked) return 'unchecked';
+  return recipe.restrictionTrust === 'complete' ? 'ready' : 'unconfirmed';
+}
+
+/** A plate inherits the most serious state of the foods and recipes it uses. */
+function plateTagState(
+  plate: Plate,
+  lookup: RestrictionLookup,
+  overrides: Record<string, StoredRestrictions>
+): 'ready' | CompoundBlockReason {
+  if (!plate.items.length) return 'unresolved';
+  let unchecked = false;
+  let unconfirmed = false;
+  for (const item of plate.items) {
+    if (!item.foodId) return 'unresolved';
+    const recipe = lookup.recipe(item.foodId);
+    if (recipe) {
+      const state = recipeTagState(recipe, lookup, overrides);
+      if (state === 'unresolved') return state;
+      if (state === 'unchecked') unchecked = true;
+      if (state === 'unconfirmed') unconfirmed = true;
+      continue;
+    }
+    const food = lookup.food(item.foodId);
+    if (!food) return 'unresolved';
+    if (!resolveFoodRestrictions(food, overrides).complete) unchecked = true;
+  }
+  if (unchecked) return 'unchecked';
+  return unconfirmed ? 'unconfirmed' : 'ready';
 }
 
 function plateCandidate(plate: Plate): Omit<WhatFitsCandidate, 'tags'> | null {
@@ -142,7 +198,10 @@ export interface WhatFitsResult {
   allowance: number;
   fitCount: number;
   candidates: WhatFitsCandidate[];
+  /** Compounds excluded only by a diet/allergen rule, with the reasons. */
   excluded: Array<{ key: string; reasons: string[] }>;
+  /** Compounds that cannot be judged yet, each with the one reason why. */
+  blocked: CompoundBlock[];
 }
 
 const CATEGORY_BONUS: Record<Food['cat'], number> = {
@@ -176,11 +235,45 @@ function rank(candidate: WhatFitsCandidate, recent: Set<string>): number {
  */
 export function whatFits(input: WhatFitsInput): WhatFitsResult {
   const allowance = Math.min(input.dailyRemaining, input.mealRemaining) + 25;
+  const overrides = input.overrides ?? {};
   const all = buildCandidates(input);
   const excluded: Array<{ key: string; reasons: string[] }> = [];
+  const blocked: CompoundBlock[] = [];
+  const blockedKeys = new Set<string>();
   const fitting: WhatFitsCandidate[] = [];
 
+  // Record blocks from the source lists first: a recipe with a deleted
+  // ingredient never becomes a candidate, but it is still hidden and still
+  // needs to be named in Today’s notice.
+  for (const recipe of input.recipes) {
+    const state = recipeTagState(recipe, input.lookup, overrides);
+    if (state === 'ready') continue;
+    const key = `recipe:${recipe.id}`;
+    blocked.push({ key, reason: state });
+    blockedKeys.add(key);
+  }
+  for (const plate of input.plates) {
+    if (!plate.items.length) continue;
+    const state = plateTagState(plate, input.lookup, overrides);
+    if (state === 'ready') continue;
+    const key = `plate:${plate.id}`;
+    blocked.push({ key, reason: state });
+    blockedKeys.add(key);
+  }
+
   for (const candidate of all) {
+    // A recipe or plate is a compound: its saved ingredient list and every
+    // ingredient tag must be confirmed before any rule can be evaluated. This
+    // is fail-closed even when no rules are active, so legacy recipes cannot
+    // slip in merely because the coach has nothing to check them against.
+    if (candidate.kind !== 'food') {
+      if (blockedKeys.has(candidate.key)) continue;
+      if (!candidate.tags.complete) {
+        blocked.push({ key: candidate.key, reason: 'unchecked' });
+        blockedKeys.add(candidate.key);
+        continue;
+      }
+    }
     const reasons = exclusionReasons(candidate.tags, input.restrictions);
     if (reasons.length) {
       excluded.push({ key: candidate.key, reasons });
@@ -203,12 +296,6 @@ export function whatFits(input: WhatFitsInput): WhatFitsResult {
     fitCount: fitting.length,
     candidates: fitting.slice(0, Math.max(1, Math.min(6, input.limit ?? 3))),
     excluded,
+    blocked,
   };
-}
-
-export function isSafeCandidate(
-  candidate: WhatFitsCandidate,
-  restrictions: CoachRestrictions
-): boolean {
-  return candidateAllowed(candidate.tags, restrictions);
 }

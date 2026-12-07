@@ -6,6 +6,7 @@
 
 import { addDays, fromKey } from './date';
 import { grams as fmtG, kcal as fmtKcal, kgToLb } from './format';
+import { withinCalorieTarget } from './nutrition';
 import { weightTrend } from './trend';
 
 export type InsightTone = 'good' | 'watch' | 'info';
@@ -76,7 +77,7 @@ function calorieRule(days: DailyMap, input: InsightInput): Insight | null {
   if (!(target > 0) || days.size < 5) return null;
   let onTarget = 0;
   for (const totals of days.values()) {
-    if (Math.abs(totals.kcal - target) <= target * 0.1) onTarget += 1;
+    if (withinCalorieTarget(totals.kcal, target)) onTarget += 1;
   }
   const ratio = onTarget / days.size;
   return {

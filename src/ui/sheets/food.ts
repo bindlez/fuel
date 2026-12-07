@@ -29,6 +29,8 @@ import {
   favoriteFoods,
   portionFor,
   recentFoods,
+  recipeById,
+  recipeCoachStatus,
   recipesAsFoods,
   removeEntries,
   removeEntry,
@@ -42,10 +44,12 @@ import {
   type Meal,
 } from '../../lib/store';
 import { searchFoods } from '../../lib/search';
+import { recipeFood, type Recipe } from '../../lib/recipes';
 import { dayLabel } from '../../lib/date';
 import { confirmSheet, icon, must, openSheet, toast } from '../dom';
 import { createRecipeBuilder, type RecipeBuilder } from '../recipe-builder';
 import { openBarcodeLinkSheet } from './barcode-link';
+import { openRecipeTrustSheet } from './recipeTrust';
 import { openScanSheet } from './scan';
 
 export function openFoodSheet(options: {
@@ -58,6 +62,8 @@ export function openFoodSheet(options: {
   barcode?: string;
   /** Open the recipe builder immediately instead of the food search. */
   newRecipe?: boolean;
+  /** Start on one category, for example after a coach prompt. */
+  category?: FoodCategory;
   /** Close the log sheet and hand the saved recipe back to the caller. */
   afterRecipeSaved?: (food: Food) => void;
 }): void {
@@ -70,7 +76,7 @@ export function openFoodSheet(options: {
 
   let meal: Meal = editing?.meal ?? options.meal;
   let query = '';
-  let category: FoodCategory | null = null;
+  let category: FoodCategory | null = options.category ?? null;
   let selected: Food | null = editingFood ?? scannedFood;
   let gramsValue = editing?.grams ?? selected?.sg ?? 100;
   let quickOpen = false;
@@ -164,16 +170,42 @@ export function openFoodSheet(options: {
   /** Recipe rows swap the one-tap add for management, so a recipe is logged via the footer. */
   function recipeRow(food: Food): string {
     const serving = scaleFood(food, food.sg);
-    return `
-      <li class="result ${selected?.id === food.id ? 'is-on' : ''}">
+    const coachStatus = recipeCoachStatus(food.id);
+    const needsCoachCheck = coachStatus ? !coachStatus.checked : false;
+        return `
+      <li class="result result--recipe ${selected?.id === food.id ? 'is-on' : ''}">
         <button class="result__main" type="button" data-pick="${escapeHtml(food.id)}">
           <span class="result__name">${escapeHtml(food.name)}</span>
           <span class="result__meta">${escapeHtml(food.sl)} · ${formatPortion(food.sg, units)} · ${serving.p} P</span>
+          ${needsCoachCheck ? '<span class="result__flag">Coach unchecked</span>' : ''}
         </button>
         <span class="result__kcal">${fmtKcal(serving.kcal)}<small>kcal</small></span>
-        <button class="result__add" type="button" data-edit-recipe="${escapeHtml(food.id)}" aria-label="Edit ${escapeHtml(food.name)}">${icon('edit', 17)}</button>
-        <button class="result__add result__add--del" type="button" data-del-recipe="${escapeHtml(food.id)}" aria-label="Delete ${escapeHtml(food.name)}">${icon('trash', 17)}</button>
+        <div class="result__actions">
+          ${
+            needsCoachCheck
+              ? `<button class="result__add result__add--coach" type="button" data-trust-recipe="${escapeHtml(food.id)}" aria-label="Coach check for ${escapeHtml(food.name)}">${icon('info', 17)}</button>`
+              : ''
+          }
+          <button class="result__add" type="button" data-edit-recipe="${escapeHtml(food.id)}" aria-label="Edit ${escapeHtml(food.name)}">${icon('edit', 17)}</button>
+          <button class="result__add result__add--del" type="button" data-del-recipe="${escapeHtml(food.id)}" aria-label="Delete ${escapeHtml(food.name)}">${icon('trash', 17)}</button>
+        </div>
       </li>`;
+  }
+
+  /** An imported recipe whose ingredient is gone: visible only to repair or delete. */
+  function brokenRecipeRow(recipe: Recipe): string {
+    return `<li class="result result--recipe">
+      <button class="result__main" type="button" data-edit-recipe="${escapeHtml(recipe.id)}">
+        <span class="result__name">${escapeHtml(recipe.name)}</span>
+        <span class="result__meta">An ingredient is missing</span>
+        <span class="result__flag">Needs repair</span>
+      </button>
+      <span class="result__kcal">—</span>
+      <div class="result__actions">
+        <button class="result__add" type="button" data-edit-recipe="${escapeHtml(recipe.id)}" aria-label="Edit ${escapeHtml(recipe.name)}">${icon('edit', 17)}</button>
+        <button class="result__add result__add--del" type="button" data-del-recipe="${escapeHtml(recipe.id)}" aria-label="Delete ${escapeHtml(recipe.name)}">${icon('trash', 17)}</button>
+      </div>
+    </li>`;
   }
 
   function listSection(label: string, foods: Food[]): string {
@@ -203,15 +235,34 @@ export function openFoodSheet(options: {
     body.querySelectorAll<HTMLButtonElement>('[data-edit-recipe]').forEach((button) => {
       button.addEventListener('click', () => openRecipeBuilder(button.dataset.editRecipe));
     });
+    body.querySelectorAll<HTMLButtonElement>('[data-trust-recipe]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const id = button.dataset.trustRecipe ?? '';
+        if (!id) return;
+        openRecipeTrustSheet(id, () => {
+          paintBody();
+          paintFooter();
+          // openSheet restores focus after onClose, so defer one task before
+          // focusing the row that replaced the detached coach button. A
+          // timeout is used rather than rAF because background tabs pause rAF.
+          window.setTimeout(() => {
+            const row = [...body.querySelectorAll<HTMLButtonElement>('[data-pick]')].find(
+              (candidate) => candidate.dataset.pick === id
+            );
+            row?.focus();
+          }, 0);
+        });
+      });
+    });
     body.querySelectorAll<HTMLButtonElement>('[data-del-recipe]').forEach((button) => {
       button.addEventListener('click', async () => {
         const id = button.dataset.delRecipe ?? '';
-        const food = findFood(id);
-        if (!food) return;
+        const recipe = recipeById(id);
+        if (!recipe) return;
         const plannedCount = getState().plan.filter((row) => row.recipeId === id).length;
         const ok = await confirmSheet({
           title: 'Delete this recipe?',
-          body: `“${escapeHtml(food.name)}” will be removed. Meals already logged keep their nutrition.${plannedCount ? ` ${plannedCount} planned ${plannedCount === 1 ? 'meal' : 'meals'} will also be removed.` : ''}`,
+          body: `“${escapeHtml(recipe.name)}” will be removed. Meals already logged keep their nutrition.${plannedCount ? ` ${plannedCount} planned ${plannedCount === 1 ? 'meal' : 'meals'} will also be removed.` : ''}`,
           confirm: 'Delete',
           danger: true,
         });
@@ -330,16 +381,24 @@ export function openFoodSheet(options: {
     if (category) {
       const isRecipes = category === 'recipes';
       const items = allFoods().filter((food) => food.cat === category);
+      const unresolved = isRecipes
+        ? getState().recipes.filter((recipe) => !recipeFood(recipe, findFood))
+        : [];
       body.innerHTML = `
         <p class="section-label">${CATEGORY_LABEL[category]}
           ${isRecipes ? '<button class="linkbtn" type="button" data-new-recipe>new</button>' : ''}
           <button class="linkbtn" type="button" data-clear-cat>clear</button>
         </p>
         ${
-          items.length
-            ? `<ul class="results">${items
+          items.length || unresolved.length
+            ? `${items.length ? `<ul class="results">${items
                 .map((food) => (isRecipes ? recipeRow(food) : resultRow(food)))
-                .join('')}</ul>`
+                .join('')}</ul>` : ''}
+               ${unresolved.length
+                 ? `<p class="section-label">Needs repair</p><ul class="results">${unresolved
+                     .map(brokenRecipeRow)
+                     .join('')}</ul>`
+                 : ''}`
             : isRecipes
               ? `<div class="empty empty--tight">
                    <p class="empty__title">No recipes yet</p>

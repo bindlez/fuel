@@ -16,11 +16,13 @@ import {
   foodIndex,
   recentFoods,
   recipeById,
+  recipeCoachStatus,
   updateRecipe,
   usageBoosts,
 } from '../lib/store';
 import { searchFoods } from '../lib/search';
 import { confirmSheet, icon, must, toast } from './dom';
+import { openRecipeTrustSheet } from './sheets/recipeTrust';
 
 type Draft = { name: string; servings: number; ingredients: RecipeIngredient[] };
 
@@ -127,6 +129,8 @@ export function createRecipeBuilder(host: RecipeBuilderHost): RecipeBuilder {
 
         <div id="recipe-list"></div>
 
+        <div id="recipe-coach"></div>
+
         <div class="recipe__find">
           <label class="field">
             <span class="field__label">Add an ingredient</span>
@@ -199,9 +203,62 @@ export function createRecipeBuilder(host: RecipeBuilderHost): RecipeBuilder {
     });
 
     paintList();
+    paintCoach();
     paintChoices();
     paintSummary();
     nameInput.focus();
+  }
+
+  /**
+   * Coach trust belongs to the saved recipe. Keep the entry point here so a
+   * legacy recipe is discoverable where it is edited, while the reset of the
+   * rebuild flow lives in its own focused sheet.
+   */
+  function paintCoach(): void {
+    const target = body.querySelector<HTMLElement>('#recipe-coach');
+    if (!target) return;
+    const existing = editingRecipeId ? recipeById(editingRecipeId) : null;
+    if (!existing) {
+      target.innerHTML = `<p class="fine fine--dim recipe__coach-note">New recipes are checked against their ingredients when saved. An untagged ingredient will need a local tag before “What fits?” can use the recipe.</p>`;
+      return;
+    }
+    const status = recipeCoachStatus(existing.id);
+    const checked = Boolean(status?.checked);
+    const missing = status?.missing ?? 0;
+    const missingFoods = status?.missingFoods ?? 0;
+    const label = checked
+      ? 'checked'
+      : missingFoods
+        ? 'needs edit'
+        : status?.listConfirmed
+          ? 'tags missing'
+          : 'not checked';
+    const detail = checked
+      ? 'Every ingredient is checked. “What fits?” still applies your active rules.'
+      : missingFoods
+        ? `${missingFoods} ${missingFoods === 1 ? 'ingredient is' : 'ingredients are'} no longer in your foods. Edit the recipe to remove ${missingFoods === 1 ? 'it' : 'them'}, then check again.`
+        : missing
+          ? `${missing} ${missing === 1 ? 'ingredient still needs' : 'ingredients still need'} tags before “What fits?” can use this recipe.`
+          : 'Hidden from “What fits?” until you confirm its ingredients.';
+    target.innerHTML = `<div class="recipe-coach ${checked ? 'is-ok' : 'is-warn'}">
+      <div class="recipe-coach__text">
+        <b>Coach ${label}</b>
+        <span>${detail}</span>
+      </div>
+      <button class="linkbtn" type="button" data-recipe-trust>Review ingredients</button>
+    </div>`;
+    target.querySelector('[data-recipe-trust]')?.addEventListener('click', () => {
+      // Repaint on close so a confirmation made in the sheet is reflected here.
+      openRecipeTrustSheet(existing.id, () => {
+        paintCoach();
+        // openSheet restores focus after onClose; one task later the freshly
+        // painted coach control is the right place for keyboard focus. A
+        // timeout is used rather than rAF because background tabs pause rAF.
+        window.setTimeout(() => {
+          body.querySelector<HTMLButtonElement>('[data-recipe-trust]')?.focus();
+        }, 0);
+      });
+    });
   }
 
   function paintList(): void {
@@ -223,7 +280,12 @@ export function createRecipeBuilder(host: RecipeBuilderHost): RecipeBuilder {
       <ul class="ingredients">${current.ingredients
         .map((item) => {
           const food = findFood(item.foodId);
-          if (!food) return '';
+          if (!food) {
+            return `<li class="ingredient ingredient--missing">
+              <span class="ingredient__name">Missing food<i>No longer in your foods — remove it to save</i></span>
+              <button class="iconbtn iconbtn--sm iconbtn--danger" type="button" data-ing-del="${escapeHtml(item.foodId)}" aria-label="Remove missing ingredient">${icon('close', 16)}</button>
+            </li>`;
+          }
           const shown = imperial ? (item.grams / factor).toFixed(1) : String(Math.round(item.grams));
           const kcalValue = scaleFood(food, item.grams).kcal;
           return `<li class="ingredient">
@@ -340,7 +402,8 @@ export function createRecipeBuilder(host: RecipeBuilderHost): RecipeBuilder {
     current.name = nameInput?.value.trim() ?? '';
     const servingsRaw = Number(servingsInput?.value);
     current.servings = Number.isFinite(servingsRaw) ? clamp(Math.round(servingsRaw), 1, 100) : 1;
-    saveButton.disabled = !current.name || current.ingredients.length === 0;
+    const missing = current.ingredients.filter((item) => !ingredientLookup(item.foodId));
+    saveButton.disabled = !current.name || current.ingredients.length === 0 || missing.length > 0;
 
     // Preview the exact derived food that Save will create, so the numbers here
     // and the numbers in the footer can never disagree.
@@ -348,7 +411,9 @@ export function createRecipeBuilder(host: RecipeBuilderHost): RecipeBuilder {
     const nutrition = recipeNutrition(draftRecipe, ingredientLookup);
     const food = recipeFood(draftRecipe, ingredientLookup);
     if (!nutrition || !food) {
-      summary.innerHTML = `<span class="fine fine--dim">Add ingredients to see the nutrition per serving.</span>`;
+      summary.innerHTML = missing.length
+        ? `<span class="fine--warn">Remove the missing ${missing.length === 1 ? 'ingredient' : 'ingredients'} before saving.</span>`
+        : `<span class="fine fine--dim">Add ingredients to see the nutrition per serving.</span>`;
       return;
     }
     const serving = scaleFood(food, food.sg);
@@ -369,6 +434,11 @@ export function createRecipeBuilder(host: RecipeBuilderHost): RecipeBuilder {
     }
     if (!current.ingredients.length) {
       body.querySelector<HTMLInputElement>('#recipe-find')?.focus();
+      return;
+    }
+    if (current.ingredients.some((item) => !ingredientLookup(item.foodId))) {
+      toast('Remove the missing ingredient first');
+      paintList();
       return;
     }
 

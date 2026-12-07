@@ -56,6 +56,7 @@ import { openRepeatSheet } from '../ui/sheets/repeat';
 import { openScanSheet } from '../ui/sheets/scan';
 import { openWeightSheet } from '../ui/sheets/weight';
 import { whatFits } from '../lib/coach/whatFits';
+import { summarizeBlocked } from '../lib/coach/blockedSummary';
 
 const RING_R = 56;
 const RING_C = 2 * Math.PI * RING_R;
@@ -137,6 +138,10 @@ export function renderToday(host: HTMLElement, date: string, go: (date: string) 
           limit: 3,
         })
       : null;
+  // Recipes and plates are both compound candidates. A typed summary keeps a
+  // fully tagged legacy recipe from being described as unchecked, and a plate
+  // from being described as if it had its own confirmation.
+  const blockedSummary = summarizeBlocked(coachResult?.blocked ?? []);
   let coachCard = '';
   if (date === today) {
     if (coach.status === 'unset') {
@@ -193,6 +198,17 @@ export function renderToday(host: HTMLElement, date: string, go: (date: string) 
                   )
                   .join('')}</ul>`
               : `<p class="coach-card__empty">Nothing in your food list fits both the remaining budget and every rule. Try a smaller logged portion, or review your target.</p>`
+          }
+          ${
+            blockedSummary
+              ? `<div class="coach-card__foot coach-card__foot--wrap">
+                   <span class="fine--warn">${blockedSummary.text}</span>
+                   <span class="coach-card__links">
+                     ${blockedSummary.showRecipes ? '<button class="linkbtn" type="button" data-coach-recipes>Review recipes</button>' : ''}
+                     ${blockedSummary.showPlates ? '<button class="linkbtn" type="button" data-coach-plates>Open plates</button>' : ''}
+                   </span>
+                 </div>`
+              : ''
           }
           <div class="coach-card__foot">
             <span>${coachGate.maintainOnly ? 'Maintenance-only' : 'Your rules are on'}</span>
@@ -504,6 +520,12 @@ export function renderToday(host: HTMLElement, date: string, go: (date: string) 
 
   host.querySelectorAll<HTMLButtonElement>('[data-coach-setup]').forEach((button) => {
     button.addEventListener('click', openCoachSetupSheet);
+  });
+  host.querySelector('[data-coach-recipes]')?.addEventListener('click', () => {
+    openFoodSheet({ date, meal: usualMeal, category: 'recipes' });
+  });
+  host.querySelector('[data-coach-plates]')?.addEventListener('click', () => {
+    openPlateSheet({ date, meal: usualMeal });
   });
   host.querySelectorAll<HTMLButtonElement>('[data-coach-add]').forEach((button) => {
     button.addEventListener('click', () => {

@@ -63,6 +63,30 @@ export interface ResolvedRestrictions {
 
 export type CoachStatus = 'unset' | 'active' | 'paused' | 'blocked';
 
+export const WEEKLY_CHANGE_CODES = [
+  'log-more',
+  'weekend',
+  'protein',
+  'fibre',
+  'snack-share',
+  'adherence',
+  'keep-week',
+] as const;
+
+export type WeeklyChangeCode = (typeof WEEKLY_CHANGE_CODES)[number];
+
+export type CoachReviewDecision = 'accepted' | 'dismissed';
+
+/** The one change the weekly review offered for a completed week. */
+export interface CoachReview {
+  /** Monday of the completed week being reviewed. */
+  week: string;
+  code: WeeklyChangeCode;
+  decision: CoachReviewDecision;
+  /** Evidence shown when the decision was made, used to detect a changed review. */
+  basis?: string;
+}
+
 export interface CoachRestrictions {
   /** `none` means no diet rule; allergens can still be selected. */
   diet: DietId | 'none';
@@ -79,6 +103,8 @@ export interface CoachSettings {
    * or make a tag stricter, never relax what the registry already knows.
    */
   overrides: Record<string, StoredRestrictions>;
+  /** The last weekly review decision; omitted until the user makes one. */
+  review?: CoachReview;
 }
 
 export function emptyRestrictions(): ResolvedRestrictions {
@@ -111,4 +137,8 @@ export function isAllergenState(value: unknown): value is AllergenState {
     value === 'free' ||
     value === 'unknown'
   );
+}
+
+export function isWeeklyChangeCode(value: unknown): value is WeeklyChangeCode {
+  return typeof value === 'string' && (WEEKLY_CHANGE_CODES as readonly string[]).includes(value);
 }

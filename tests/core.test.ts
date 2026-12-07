@@ -161,12 +161,18 @@ describe('recipes', () => {
     expect(food?.cat).toBe('recipes');
   });
 
-  test('missing ingredients are ignored and an empty recipe is not loggable', () => {
+  test('a missing ingredient fails closed and an empty recipe is not loggable', () => {
     const withMissing = recipeNutrition(
       { ...recipe, ingredients: [...recipe.ingredients, { foodId: 'gone', grams: 100 }] },
       lookup
     );
-    expect(withMissing?.grams).toBe(500);
+    expect(withMissing).toBeNull();
+    expect(
+      recipeFood(
+        { ...recipe, ingredients: [...recipe.ingredients, { foodId: 'gone', grams: 100 }] },
+        lookup
+      )
+    ).toBeNull();
     expect(recipeNutrition({ ...recipe, ingredients: [] }, lookup)).toBeNull();
     expect(
       recipeFood({ ...recipe, ingredients: [{ foodId: 'gone', grams: 100 }] }, lookup)
@@ -241,7 +247,7 @@ describe('import safety', () => {
     expect(migrate({}).recipes).toEqual([]);
   });
 
-  test('recipes survive import with duplicates merged and junk dropped', () => {
+  test('recipes survive import with duplicates merged and unresolved ingredients kept', () => {
     const state = migrate({
       recipes: [
         {
@@ -264,11 +270,14 @@ describe('import safety', () => {
         },
       ],
     });
-    expect(state.recipes.length).toBe(1);
+    expect(state.recipes.length).toBe(2);
     expect(state.recipes[0].id).toBe('recipe-r1');
     expect(state.recipes[0].name).toBe('Bowl');
     expect(state.recipes[0].servings).toBe(1);
     expect(state.recipes[0].ingredients).toEqual([{ foodId: 'banana', grams: 150 }]);
+    const unresolved = state.recipes.find((recipe) => recipe.id === 'recipe-r2');
+    expect(unresolved?.ingredients).toEqual([{ foodId: 'missing', grams: 100 }]);
+    expect(unresolved?.restrictionTrust).toBe('unknown');
   });
 });
 

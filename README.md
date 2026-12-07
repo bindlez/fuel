@@ -4,7 +4,7 @@ A calorie and training tracker that opens instantly, works with no signal and ke
 byte of your data on your own device. Installable from the browser on Android and iPhone.
 
 One build, one codebase: a PWA rather than two native binaries. That choice is what makes
-it possible to be three orders of magnitude smaller than the apps it is competing with.
+it possible to be roughly 342× smaller than the apps it is competing with.
 
 No account. No server. No analytics. No spinners.
 
@@ -13,7 +13,8 @@ No account. No server. No analytics. No spinners.
 - **Demo:** [fuel-n81xlm-preview.freebuff.site](https://fuel-n81xlm-preview.freebuff.site)
 - **Release:** [fuel-n81xlm.freebuff.site](https://fuel-n81xlm.freebuff.site)
 
-The demo and release are the same static build; the release is the first tagged version.
+The live demo currently serves the phase-one build. Phase two is built, tested and committed
+locally in this repository; it has not been pushed or deployed, and no release has been tagged.
 
 ## What it does
 
@@ -36,12 +37,20 @@ The demo and release are the same static build; the release is the first tagged 
 - **Per-meal budgets** — an editable share of the daily budget for each meal (default
   25/30/35/10). Each meal header shows `420 / 600 kcal` and turns amber only when that meal
   is over its share; the daily ring stays the total.
-- **Food coach (phase one)** — save a diet and any of nine allergen rules, then see a
-  **What fits?** card with one realistic serving that fits both the remaining daily budget
-  and the current meal share. Resolution is fail-closed: unknown, “may contain” and legacy
-  recipe ingredients never become suggestions. A local safety gate blocks under-18s,
+- **Food coach** — save a diet and any of nine allergen rules, then see a **What fits?**
+  card with one realistic serving that fits both the remaining daily budget and the current
+  meal share. Once a week, Progress offers one change based on the last completed Monday–Sunday
+  week: log one more meal, plan a weekend meal, add one protein or fibre serving, move one
+  snack, bring one meal back to its budget, or deliberately change nothing. You choose
+  whether to take it; no target, diary row or habit is edited for you. Legacy recipes and
+  unchecked imported ones — and saved plates built from them —
+  stay out of suggestions until an explicit
+  **Coach check** lists every ingredient, lets you tag an unknown food locally and
+  then confirms the recipe. Resolution is fail-closed: unknown, “may contain” and unchecked
+  recipe or plate ingredients never become suggestions. A local safety gate blocks under-18s,
   medical-caution profiles, underweight fat-loss goals and targets below the intake floor,
-  and marks rapid-loss or low-target setups maintenance-only.
+  and marks rapid-loss or low-target setups maintenance-only. The coach is a suggestion
+  tool, not medical advice.
 - **Repeat logging** — repeat a meal into another day or meal, copy a whole food day, or
   duplicate one row in place. Multi-select recent foods adds several at once. Every copied
   row owns the nutrition snapshot it had when it was first logged, copies are appended
@@ -94,14 +103,14 @@ The demo and release are the same static build; the release is the first tagged 
 
 | Decision | Effect |
 | --- | --- |
-| No UI framework, no virtual DOM | 262.0 KB main JS before compression (76.9 KB gzip) |
+| No UI framework, no virtual DOM | 315.3 KB main JS before compression (92.2 KB gzip) |
 | No webfonts, no UI images, no icon font | first paint needs no extra requests |
 | In-memory state, write-behind IndexedDB | a log action never waits for disk |
 | Mirror first, IndexedDB second | a warm start paints without waiting for the database |
 | Two-letter bucketed search with a widening fallback | **0.010 ms** over 448 foods; **0.14 ms** over a synthetic 10,000-food index |
 | Derived recipe nutrition, cached per food set | 0.0002 ms for a three-ingredient recipe |
 | Canvas charts at device pixel ratio | no chart library, redraw only on resize |
-| Hand-written CSS, one file | 59.5 KB before compression (11.5 KB gzip) |
+| Hand-written CSS, one file | 65.2 KB before compression (12.4 KB gzip) |
 | Lazy 1D barcode decoder | 454 KB / 117 KB gzip, fetched only without BarcodeDetector, on the first scanner use |
 | Static build + service worker | instant launch and offline use after the first visit |
 
@@ -144,11 +153,11 @@ Store listings and install analyzers, December 2026:
 | MyFitnessPal, installed (Bitrise Size Analyzer) | 307.6 MB |
 | Cronometer, iOS App Store listing | 164.9 MB |
 | Cronometer, Android listing | 96 MB |
-| **Fuel, entire production build** | **821 KB** (app shell 324 KB + lazy scanner 454 KB + icons) |
+| **Fuel, entire production build** | **900 KB** (app shell 387 KB + icons 59 KB + lazy scanner 454 KB) |
 
-The whole app — HTML, CSS, JS, four icons, manifest and service worker — is smaller than a
+The whole app — HTML, CSS, JS, five icons, manifest and service worker — is smaller than a
 single screenshot from either rival. Against MyFitnessPal's installed size that is roughly
-**375×** less storage; the compressed first load is about **89 KB**, plus **117 KB** only on
+**342×** less storage; the compressed first load is about **106 KB**, plus **117 KB** only on
 the first camera scan in a browser without BarcodeDetector.
 
 That is a real difference in kind, not a benchmark trick: there is no framework runtime, no
@@ -156,7 +165,7 @@ image assets in the interface and no network work at all.
 
 ## Stack
 
-- **Vite 7 + TypeScript**, strict mode, zero runtime dependencies.
+- **Vite 7 + TypeScript**, strict mode. No UI framework; one lazily loaded barcode dependency.
 - **Vanilla DOM** with targeted re-renders. One view re-renders at a time; the search field
   lives outside the body that changes, so typing never loses focus.
 - **IndexedDB** for persistence, mirrored to `localStorage` as a safety net. Saves are
@@ -181,7 +190,7 @@ image assets in the interface and no network work at all.
 npm install
 npm run dev -- --host 127.0.0.1   # http://127.0.0.1:5173
 npm run build                     # type-check, then production build into dist/
-npm test                          # 110 unit tests (Bun test runner)
+npm test                          # 187 unit tests (Bun test runner)
 npm run bench                     # engine benchmark (needs Bun)
 npm run icons                     # regenerate PWA icons
 ```
@@ -210,6 +219,7 @@ src/views/progress.ts      charts, weekly review, measurements, consistency grid
 src/views/settings.ts      targets, habits, custom foods, export/import, install, diagnostics
 src/ui/sheets/food.ts      search, portions, quick calories, entry editing
 src/ui/recipe-builder.ts   inline recipe draft, ingredients, keyboard flow
+src/ui/sheets/recipeTrust.ts legacy recipe coach check, local tags and confirmation
 src/ui/sheets/activity.ts  MET activity picker and duration
 src/ui/sheets/strength.ts  strength session builder, sets/reps/load
 src/ui/sheets/plan.ts      recipe picker for a planned meal
@@ -234,7 +244,10 @@ src/lib/nutrition.ts       BMR/TDEE, macro targets, MET burn (pure)
 src/lib/recipes.ts         ingredient maths, per-serving Food derivation (pure)
 src/lib/coach/restrictions.ts restriction registry resolution, recipes/plates, fail-closed filters (pure)
 src/lib/coach/safety.ts    age, medical, BMI, floor and loss-rate safety gate (pure)
-src/lib/coach/whatFits.ts  candidate builder, budget fit rule and ranking (pure)
+src/lib/coach/whatFits.ts  candidate builder, typed blocks, budget fit and ranking (pure)
+src/lib/coach/blockedSummary.ts  reason-aware summary for hidden recipes and plates (pure)
+src/lib/coach/weeklyReview.ts completed-week signals and the one-change rule set (pure)
+src/lib/coach/rebuild.ts   legacy recipe ingredient audit for the rebuild flow (pure)
 src/lib/search.ts          pair index, scoring, widening, one-edit fallback, synonyms (pure)
 src/lib/date.ts            local-time date keys and labels
 src/lib/format.ts          number/unit formatting
@@ -251,6 +264,7 @@ tests/core.test.ts         dates, targets, units, trends, recipes, snapshots, im
 tests/complete.test.ts     v2 migration, water, fasting, notes, vitals, copy, plans, strength, custom foods, maintenance
 tests/insights.test.ts     insight rules, their numbers and their sample guards
 tests/coach.test.ts        coverage gate, fail-closed resolution, recipes/plates, safety and What fits
+tests/coach-phase-two.test.ts weekly one-change review, decisions and the legacy recipe rebuild
 ```
 
 ### Data model
@@ -274,7 +288,7 @@ Plate            { id, name, items: [{ name, foodId?, grams?, kcal, p, c, f, fib
 Profile          { sex, age, heightCm, weightKg, activity, goal, rateKgPerWeek, units, goalWeightKg? }
 Settings         { profile, manual, manualTargets, habits: { waterMl, fastHours, netCarbs,
                    exerciseCredit, mealSplit, budgetMode }, coach: { status, restrictions,
-                   medicalCaution, overrides } }
+                   medicalCaution, overrides, review?: { week, code, decision, basis? } } }
 State            { version, entries, workouts, weights, water, fasts, strength,
                    measurements, vitals, notes, plan, barcodes, plates, favorites,
                    customFoods, recipes, portions, lastExportAt, settings, onboarded }
@@ -318,8 +332,9 @@ network requests: no APIs, analytics, fonts or remote scripts. A restrictive
 Content-Security-Policy blocks third-party scripts, including analytics a host might inject.
 The service worker refreshes those assets in the background. The fallback decoder is a
 bundled local chunk fetched on demand and never uploads camera frames. There is no account.
-Food-coach restrictions and the medical-caution flag stay on this device and are omitted from
-JSON backups and merges. They are not included in the CSV journal either.
+Food-coach restrictions, local ingredient tags, weekly review decisions and the
+medical-caution flag stay on this device and are omitted from JSON backups and merges. They
+are not included in the CSV journal either.
 Export is the backup; clearing
 site data deletes everything.
 
@@ -347,9 +362,11 @@ site data deletes everything.
 - **Vitals are manual.** Body fat, resting heart rate, blood pressure and sleep are typed in;
   there is no wearable or HealthKit sync. They are personal trend markers, not a diagnosis.
 - **The food coach is deliberately conservative.** Only plain foods with predictable
-  ingredients have curated tags; mixed dishes, branded foods and legacy/imported recipes stay unknown until
-  phase two adds the explicit rebuild flow. The coach does not adapt targets, review the week
-  or override a user’s target, and it is not medical advice.
+  ingredients have curated tags; mixed dishes, branded foods and legacy/imported recipes stay
+  unknown until the explicit Coach check confirms every ingredient, and saved plates built
+  from them stay out too. The weekly review offers one small change and stores the decision
+  only: it never edits a target, and targets change only through the user’s profile, a logged
+  weight or a manual target. It is not medical advice.
 - **PWA, not a native binary.** Install works from Chrome and Safari; no App Store or Play
   Store wrapper is included. Tauri 2 or Capacitor could wrap the same build later.
 - **Imported/v1 weigh-ins have no saved pre-history baseline.** Deleting the only such
@@ -367,7 +384,7 @@ or the data model. That work is intentionally absent.
 ## Verification
 
 - `npm run build` — TypeScript strict type-check plus production build.
-- `npm test` — 139 tests / 1,092 assertions covering date-key arithmetic, target maths, unit
+- `npm test` — 187 tests / 1,287 assertions covering date-key arithmetic, target maths, unit
   round-trips, weight-trend rules and profile-weight restoration, recipe nutrition and
   portions, entry-snapshot scaling, import sanitisation, merge-import conflict rules,
   search ranking, typo and synonym recall, per-meal and rolling-week maths (including
@@ -389,7 +406,14 @@ or the data model. That work is intentionally absent.
   may-contain exclusion, diet-class propagation through recipes and live plates, override
   strengthening without relaxation, the under-18/medical/BMI/floor safety rules, the 25 kcal
   budget tolerance and a property-style check that every returned candidate passes every
-  active rule.
+  active rule. Phase-two coverage adds the fixed Monday–Sunday review window, the priority
+  order and evidence for all seven one-change rules (including the poor-adherence guard), one
+  decision per week, persistent Change my mind plus Undo, no target mutation, legacy recipe
+  ingredient audits, unresolved-composite refusal, local tags completing a rebuild, checked
+  recipes losing trust whenever their ingredient list changes, imported recipes keeping a
+  missing ingredient for repair, missing-ingredient and empty-recipe refusals, typed hidden-
+  compound reasons and their summary, and a rebuilt recipe appearing in What fits with
+  complete tags.
 - `npm run bench` — correctness assertions and latency measurements.
 - Exercised in the browser preview: food search and one-tap logging; recipe creation and
   one-tap logging; the logged-entry snapshot regression; custom food creation from a label
@@ -414,9 +438,9 @@ or the data model. That work is intentionally absent.
   squat and deadlift best, the nutrient averages and coverage line, the weekly report card,
   and the Settings meal-share, budget and appearance switches. Light theme was checked for
   computed body/card/text colours, and every touched view was checked for horizontal
-  overflow. The audit pass then rechecked the light switch/form/footer surfaces, the
-  training-credited weekly target, the set-level rest button and the per-nutrient micro
-  labels at 320 px, with no horizontal overflow.
+  overflow. The audit pass then rechecked the light switch/form/footer surfaces, the base-
+  target review evidence, the set-level rest button and the per-nutrient micro labels at
+  320 px, with no horizontal overflow.
 - Layout checks: 320 px Today/Train/Progress/Settings plus the strength, repeat, copy-day,
   barcode and barcode-link sheets, plus the 320 px scanner fallback and 390 px
   Today/Train/Plan/Settings layout, and the desktop rail
@@ -430,7 +454,17 @@ or the data model. That work is intentionally absent.
   sheet, "pepperoni pizza" resolved to one result with chips for 1 slice, 2 slices and 100 g
   (2 slices set the portion to 200 g), the placeholder read 448 foods, and the mid-word query
   "ana" returned Banana first. Today, Settings, Train and Progress were rechecked at 320 px
-  with the new cards and no horizontal overflow.
+  with the new cards and no horizontal overflow. Phase two was exercised at 320 px in light
+  theme, with the coach surfaces rechecked for computed colours in dark theme: the weekly
+  review card’s accept, dismiss and Undo states, the accepted card keeping its instruction,
+  the 44 px persistent Change my mind control reopening the offer with focus on its primary
+  action, the legacy-recipe flag and coach check, a tag save leaving the editor open at the
+  same scroll position, the destructive tag-clear confirmation, keyboard focus returning to
+  the coach control after the check closed, the Today notice’s separate unchecked,
+  unconfirmed and missing-food reasons with Recipes/Plates actions, and repairing an imported
+  recipe whose food is gone (Needs repair row, remove the missing row, save, then a normal
+  recipe row). No horizontal overflow was measured in the recipe rows, the tag editor or the
+  hidden-compound notice.
 
 Not exercised end to end: live camera detection, the real ZXing decoder, torch control or
 photo decoding in this camera-less preview host; CSV download in a browser save dialog, the
