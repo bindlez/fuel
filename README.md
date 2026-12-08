@@ -103,7 +103,7 @@ production build passes locally; deploying it is a separate, explicit step.
 
 | Decision | Effect |
 | --- | --- |
-| No UI framework, no virtual DOM | 158.0 KB startup JS before compression (51.7 KB gzip) |
+| No UI framework, no virtual DOM | 158.5 KB startup JS before compression (51.8 KB gzip) |
 | Route and sheet splitting | Plan/Train/Progress/Settings and every sheet load on demand; Today stays eager |
 | No webfonts, no UI images, no icon font | first paint needs no extra requests |
 | In-memory state, write-behind IndexedDB | a log action never waits for disk |
@@ -141,8 +141,8 @@ Production build, this machine, measured with the Performance API on a benchmark
 | --- | --- | --- |
 | Startup JavaScript | 315 KB · 92 KB gzip | **158 KB · 52 KB gzip** |
 | First-screen JS + CSS | 381 KB · 105 KB gzip | **224 KB · 64 KB gzip** |
-| Installed offline core | 446 KB | **431 KB** |
-| Entire production build | 900 KB | 919 KB |
+| Installed offline core | 446 KB | **432 KB** |
+| Entire production build | 900 KB | 921 KB |
 
 The startup bundle is **2.00× smaller** and the first screen needs 41% fewer raw bytes. A
 clean mirror skips the migration pass on a warm launch; an older mirror migrates and
@@ -152,7 +152,7 @@ about 22 to 75 ms before and after, because browser and service-worker startup i
 fixed share and only about 18 ms is app work (evaluate the bundle, read the mirror, hydrate,
 build the screen). This is a byte and parse reduction, not a measured 2.5× launch speedup.
 
-Nor did the split halve installed bytes: the core was already 446 KB and is 431 KB now, while
+Nor did the split halve installed bytes: the core was already 446 KB and is 432 KB now, while
 the total build grew 12 KB from chunk overhead. The 454 KB barcode decoder remains outside
 the install, so the offline core is 47% of the build. Memory did not halve either: on the
 4,380-entry benchmark the JS heap stayed in the same 4–8 MB range before and after, with the
@@ -170,10 +170,10 @@ Store listings and install analyzers, December 2026:
 | MyFitnessPal, installed (Bitrise Size Analyzer) | 307.6 MB |
 | Cronometer, iOS App Store listing | 164.9 MB |
 | Cronometer, Android listing | 96 MB |
-| **Fuel, entire production build** | **919 KB** (startup 158 KB + CSS 66 KB + lazy screens 169 KB + icons 59 KB + lazy scanner 454 KB + shell 13 KB) |
+| **Fuel, entire production build** | **921 KB** (startup 158 KB + CSS 66 KB + lazy screens 169 KB + icons 59 KB + lazy scanner 454 KB + shell 14.6 KB) |
 
 The whole app — HTML, CSS, JS, five icons, manifest and service worker — is smaller than a
-single screenshot from either rival. The **installed offline core is 431 KB, 47% of the
+single screenshot from either rival. The **installed offline core is 432 KB, 47% of the
 build**: every screen works offline, while the 454 KB barcode decoder is left out until the
 first camera scan. Against MyFitnessPal's installed size the whole build is roughly **335×**
 less storage; the compressed first load is about **65 KB**, plus **117 KB** only on the first
@@ -217,7 +217,7 @@ image assets in the interface and no network work at all.
 npm install
 npm run dev -- --host 127.0.0.1   # http://127.0.0.1:5173
 npm run build                     # type-check, then production build into dist/
-npm test                          # 205 unit tests (Bun test runner)
+npm test                          # 217 unit tests (Bun test runner)
 npm run bench                     # engine benchmark (needs Bun)
 npm run icons                     # regenerate PWA icons
 ```
@@ -427,7 +427,7 @@ or the data model. That work is intentionally absent.
 - `.github/workflows/ci.yml` runs `npm ci`, the production build and the full test suite on
   every push and pull request.
 - `npm run build` — TypeScript strict type-check plus production build.
-- `npm test` — 205 tests / 1,354 assertions covering date-key arithmetic, target maths, unit
+- `npm test` — 217 tests / 1,396 assertions covering date-key arithmetic, target maths, unit
   round-trips, weight-trend rules and profile-weight restoration, recipe nutrition and
   portions, entry-snapshot scaling, import sanitisation, merge-import conflict rules,
   search ranking, typo and synonym recall, per-meal and rolling-week maths (including
@@ -511,7 +511,7 @@ or the data model. That work is intentionally absent.
 - Offline and size checks: after stopping the preview server, all five routes and the food
   sheet still opened from the build-stamped service-worker cache, including deep-link
   reloads at `#plan` and `#settings`. The cache held 22 core files and no barcode decoder;
-  startup JS was 158.0 KB and the installed core 431 KB.
+  startup JS was 158.5 KB and the installed core 432 KB.
 
 Not exercised end to end: live camera detection, the real ZXing decoder, torch control or
 photo decoding in this camera-less preview host; CSV download in a browser save dialog, the

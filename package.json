@@ -1,9 +1,10 @@
 {
   "name": "fuel",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.1.0",
   "type": "module",
   "description": "Fuel — a local-first calorie and fitness tracker built to be instant.",
+  "engines": { "node": ">=20.19" },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

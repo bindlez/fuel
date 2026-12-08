@@ -213,25 +213,66 @@ function startUi(): void {
         .then((registration) => {
           let offered = false;
           let reloading = false;
-          navigator.serviceWorker.addEventListener('controllerchange', () => {
-            if (reloading) location.reload();
+          let updateTimer = 0;
+          let updateWorker: ServiceWorker | null = null;
+          const reloadNow = (): void => {
+            if (!reloading) return;
+            reloading = false;
+            window.clearTimeout(updateTimer);
+            location.reload();
+          };
+          navigator.serviceWorker.addEventListener('controllerchange', reloadNow);
+          navigator.serviceWorker.addEventListener('message', (event) => {
+            if (event.data?.type !== 'UPDATE_BLOCKED') return;
+            // Another Fuel window is still on the old chunks. Keep the old
+            // worker serving both tabs instead of half-breaking the other one.
+            reloading = false;
+            window.clearTimeout(updateTimer);
+            toast('Close other Fuel tabs, then retry.', {
+              label: 'Retry',
+              run: () => {
+                if (updateWorker) startUpdate(updateWorker);
+              },
+            });
           });
+          const startUpdate = (worker: ServiceWorker): void => {
+            if (reloading) return;
+            reloading = true;
+            // Reload only after the new worker is actually active. Reloading
+            // on a short timer can race activation and serve the old shell
+            // once more, leaving the page one version behind.
+            worker.addEventListener('statechange', () => {
+              if (worker.state === 'activated') reloadNow();
+            });
+            worker.postMessage({ type: 'SKIP_WAITING' });
+            updateTimer = window.setTimeout(() => {
+              if (!reloading) return;
+              if (worker.state === 'activated' || registration.active === worker) {
+                reloadNow();
+              } else {
+                // Keep listening for the eventual activation; do not reload
+                // into the old shell while the new worker is still installing.
+                toast('The update is still installing.', {
+                  label: 'Reload anyway',
+                  run: () => {
+                    if (!reloading) return;
+                    reloading = false;
+                    window.clearTimeout(updateTimer);
+                    location.reload();
+                  },
+                });
+              }
+            }, 4_000);
+          };
           const offer = (worker: ServiceWorker | null) => {
             // An update can wait forever in an installed app that is never
             // closed. Give the user a one-tap handoff instead.
             if (offered || !worker || !navigator.serviceWorker.controller) return;
             offered = true;
+            updateWorker = worker;
             toast('A new version of Fuel is ready.', {
               label: 'Reload',
-              run: () => {
-                if (reloading) return;
-                reloading = true;
-                worker.postMessage({ type: 'SKIP_WAITING' });
-                // controllerchange normally reloads; keep a bounded fallback.
-                window.setTimeout(() => {
-                  if (reloading) location.reload();
-                }, 800);
-              },
+              run: () => startUpdate(worker),
             });
           };
           const watch = (worker: ServiceWorker | null) => {

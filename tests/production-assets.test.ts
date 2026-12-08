@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
+import pkg from '../package.json';
+import { APP_VERSION } from '../src/lib/version';
 
 const root = new URL('../', import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
@@ -43,5 +45,16 @@ describe('production shell and manifest', () => {
       expect(source).toContain('fuel.theme');
       expect(source).toContain('(prefers-color-scheme: light)');
     }
+  });
+
+  test('the release version has one source of truth', () => {
+    expect(APP_VERSION).toBe(pkg.version);
+    expect(pkg.engines.node).toBe('>=20.19');
+  });
+
+  test('the shell explains itself when JavaScript is unavailable', () => {
+    const html = read('index.html');
+    expect(html).toContain('<noscript>');
+    expect(html).toContain('Fuel needs JavaScript');
   });
 });

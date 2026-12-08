@@ -29,6 +29,7 @@ import { mountProfileForm, targetsMarkup } from '../ui/profile-form';
 import { openFoodsSheet } from '../ui/sheets/foods';
 import { openCoachSetupSheet } from '../ui/sheets/coach';
 import { ALLERGEN_LABEL, DIET_LABEL } from '../lib/coach/types';
+import { APP_VERSION } from '../lib/version';
 import {
   BackupParseError,
   MAX_BACKUP_BYTES,
@@ -178,7 +179,7 @@ export function renderSettings(host: HTMLElement): void {
     <header class="head">
       <div class="head__line">
         <h1 class="head__title">Settings</h1>
-        <span class="chip chip--static">v2.0</span>
+        <span class="chip chip--static">v${APP_VERSION}</span>
       </div>
     </header>
 
@@ -327,7 +328,7 @@ export function renderSettings(host: HTMLElement): void {
       </p>
     </section>
 
-    <p class="fine fine--dim page-note">Fuel v2.0 · ${entryCount} ${entryCount === 1 ? 'entry' : 'entries'} · ${recipeCount} ${recipeCount === 1 ? 'recipe' : 'recipes'} · ${customCount} custom ${customCount === 1 ? 'food' : 'foods'} stored</p>`;
+    <p class="fine fine--dim page-note">Fuel v${APP_VERSION} · ${entryCount} ${entryCount === 1 ? 'entry' : 'entries'} · ${recipeCount} ${recipeCount === 1 ? 'recipe' : 'recipes'} · ${customCount} custom ${customCount === 1 ? 'food' : 'foods'} stored</p>`;
 
   const summaryHost = host.querySelector<HTMLElement>('#targets-summary');
   const refreshSummary = () => {

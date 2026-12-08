@@ -52,7 +52,24 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('message', (event) => {
-  if (event.data?.type === 'SKIP_WAITING') void self.skipWaiting();
+  if (event.data?.type !== 'SKIP_WAITING') return;
+  event.waitUntil(
+    (async () => {
+      // A reload in one tab must never strand another tab that is still
+      // running the old HTML and may not have visited every lazy route yet.
+      // Activate only when this page is the last Fuel window open.
+      const windows = await self.clients.matchAll({
+        type: 'window',
+        includeUncontrolled: true,
+      });
+      const others = windows.filter((client) => client.id !== event.source?.id);
+      if (others.length) {
+        event.source?.postMessage({ type: 'UPDATE_BLOCKED' });
+        return;
+      }
+      await self.skipWaiting();
+    })()
+  );
 });
 
 self.addEventListener('activate', (event) => {
@@ -96,13 +113,22 @@ self.addEventListener('fetch', (event) => {
     // the offline route fails. Same-origin assets are safe to match by URL.
     caches.match(request, { ignoreVary: true }).then((hit) => {
       if (hit) return hit;
-      return fetch(request).then((response) => {
-        if (response.ok && response.type === 'basic') {
-          const copy = response.clone();
-          caches.open(VERSION).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      });
+      return fetch(request)
+        .then((response) => {
+          if (response.ok && response.type === 'basic') {
+            const copy = response.clone();
+            // A failed runtime cache write must not become an unhandled
+            // rejection; the network response is still valid.
+            void caches
+              .open(VERSION)
+              .then((cache) => cache.put(request, copy))
+              .catch(() => undefined);
+          }
+          return response;
+        })
+        // An uncached asset requested offline is a normal network miss, not an
+        // unhandled rejection. Let the caller see a clean network error.
+        .catch(() => Response.error());
     })
   );
 });
