@@ -1,7 +1,7 @@
 /**
  * Candidate builder and ranking for “What fits?”. Everything here is pure:
  * the caller supplies foods, recipes, plates, the live lookup and the current
- * calorie allowance. A candidate must fit one realistic serving in both the
+ * calorie allowance. A candidate must fit a realistic serving in both the
  * daily and meal budgets, pass every active restriction, and — for recipes and
  * plates — have a complete ingredient tag set even when no rules are active.
  */
@@ -230,7 +230,7 @@ function rank(candidate: WhatFitsCandidate, recent: Set<string>): number {
 }
 
 /**
- * One realistic serving, not a scaled-down “fit”: if the serving does not fit
+ * A realistic serving, not a scaled-down “fit”: if the serving does not fit
  * both budgets with a 25 kcal tolerance, it is not a suggestion.
  */
 export function whatFits(input: WhatFitsInput): WhatFitsResult {

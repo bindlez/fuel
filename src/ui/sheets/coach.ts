@@ -48,7 +48,7 @@ export function openCoachSetupSheet(): void {
         <button class="iconbtn" type="button" data-close aria-label="Close">${icon('close')}</button>
       </header>
       <div class="sheet__body coach-setup">
-        <p class="sheet__copy">Tell Fuel what must be excluded. “What fits?” then offers one realistic serving that fits the calories left and passes every rule. It is not medical advice and it never changes your target.</p>
+        <p class="sheet__copy">Tell Fuel what must be excluded. “What fits?” then offers up to three realistic servings that fit the calories left and pass every rule. It is not medical advice and it never changes your target.</p>
 
         <p class="section-label">Diet</p>
         <div class="chips chips--wrap" role="group" aria-label="Diet rule">

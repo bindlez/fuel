@@ -3,18 +3,51 @@
 A calorie and training tracker that opens instantly, works with no signal and keeps every
 byte of your data on your own device. Installable from the browser on Android and iPhone.
 
-One build, one codebase: a PWA rather than two native binaries. That choice is what makes
-it possible to be roughly 335× smaller than the apps it is competing with.
+<p align="center">
+  <img src="docs/screenshots/today-desktop.png" alt="Fuel Today screen on desktop: calorie ring, macros and food coach" width="100%">
+</p>
 
-No account. No server. No analytics. No spinners.
+<p align="center"><em>Today: one ring for the energy budget, macros below it, and up to three realistic food suggestions that fit what is left.</em></p>
+
+One build, one codebase: a PWA rather than two native binaries. That choice is what makes
+it possible to be roughly **333× smaller** than the apps it is competing with.
+
+No account. No server. No analytics. No spinners. Your diary is local data, not a feed.
+
+<p align="center">
+  <a href="https://fuel-n81xlm.freebuff.site"><strong>Open the live app</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://fuel-n81xlm-preview.freebuff.site">Preview build</a>
+  &nbsp;·&nbsp;
+  <a href="docs/guides/using-fuel.md">User guide</a>
+  &nbsp;·&nbsp;
+  <a href="docs/guides/how-fuel-was-built.md">How it was made</a>
+</p>
 
 ## Try it
 
 - **Demo:** [fuel-n81xlm-preview.freebuff.site](https://fuel-n81xlm-preview.freebuff.site)
 - **Release:** [fuel-n81xlm.freebuff.site](https://fuel-n81xlm.freebuff.site)
 
-The demo and release currently serve the same **v2.1.1** build. Future source changes still
+The demo and release currently serve the same **v2.1.2** build. Future source changes still
 need an explicit deploy; the working tree is not published automatically.
+
+## Contents
+
+- [What it does](#what-it-does)
+- [Screens](#screens)
+- [How Fuel was made](#how-fuel-was-made)
+- [Why it is fast and light](#why-it-is-fast-and-light)
+- [Stack](#stack)
+- [Run it](#run-it)
+- [Guides](#guides)
+- [Architecture](#architecture)
+- [Accuracy](#accuracy)
+- [Privacy](#privacy)
+- [FAQ](#faq)
+- [Verification](#verification)
+- [Known limits and next steps](#known-limits-and-next-steps)
+- [Changelog](CHANGELOG.md)
 
 ## What it does
 
@@ -38,7 +71,7 @@ need an explicit deploy; the working tree is not published automatically.
   25/30/35/10). Each meal header shows `420 / 600 kcal` and turns amber only when that meal
   is over its share; the daily ring stays the total.
 - **Food coach** — save a diet and any of nine allergen rules, then see a **What fits?**
-  card with one realistic serving that fits both the remaining daily budget and the current
+  card with up to three realistic servings that fit both the remaining daily budget and the current
   meal share. Once a week, Progress offers one change based on the last completed Monday–Sunday
   week: log one more meal, plan a weekend meal, add one protein or fibre serving, move one
   snack, bring one meal back to its budget, or deliberately change nothing. You choose
@@ -99,6 +132,140 @@ need an explicit deploy; the working tree is not published automatically.
   uses. After 30 days without a JSON backup, Today offers a one-tap backup you can dismiss.
   Metric or imperial. Erase whenever you want.
 
+## Screens
+
+The captures below come from a production build in a real Chromium browser, with a seeded
+demo week. They are not mockups: same markup, same app CSS, same local database. The dark and
+light palettes are the same app, one token swap apart. A capture-only 48 px safety strip and
+hidden scrollbars were cropped out; the [capture notes](docs/screenshots/README.md) document
+the viewports, data and crop.
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/today-mobile.png" alt="Fuel Today on a phone: energy ring and food coach" width="100%"><br><sub><b>Today</b> — budget, macros, coach</sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/train-mobile.png" alt="Fuel Train on a phone: weekly volume and next session" width="100%"><br><sub><b>Train</b> — volume, next session, rest</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/progress-mobile.png" alt="Fuel Progress on a phone: weekly review and insights" width="100%"><br><sub><b>Progress</b> — review and one change</sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/settings-mobile.png" alt="Fuel Settings on a phone: calculated daily targets" width="100%"><br><sub><b>Settings</b> — targets you can inspect</sub></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/plan-mobile.png" alt="Fuel Plan on a phone: a week strip and planned recipes" width="100%"><br><sub><b>Plan</b> — week strip and planned recipes</sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/food-search-mobile.png" alt="Food search sheet with chicken results" width="100%"><br><sub><b>Food search</b> — 448 local foods, typo-tolerant</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/today-light-mobile.png" alt="Fuel Today in the light palette" width="100%"><br><sub><b>Light palette</b> — same layout, readable ink</sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/today-light-desktop.png" alt="Fuel Today in light theme on desktop with the rail" width="100%"><br><sub><b>Desktop rail</b> — Today at 1280 px</sub></td>
+  </tr>
+</table>
+
+## How Fuel was made
+
+Fuel began with a deliberately awkward question: why does a food diary need an account, a
+network round trip, a 300 MB download and a spinner to add an apple?
+
+The answer is usually not the food database or the maths. It is the shape of the product:
+a client-server app that treats the phone as a thin terminal. Fuel was built the other way
+around — the phone owns the diary, the maths runs locally, and the network is optional after
+the first visit. That one decision explains most of the rest of the codebase.
+
+### 1. Start with the arithmetic, not the screens
+
+The first piece was pure TypeScript: Mifflin–St Jeor resting energy, activity factors, goal
+rates, macro floors, MET burn, weekly balance, weight trends and date keys. No DOM, no
+storage, no framework. Those functions are still pure and still covered by the first tests,
+which means the product can explain a number instead of merely displaying it.
+
+### 2. Make the daily screen feel like one object
+
+Today is the only eager view. It has to answer four questions in one glance: how much is
+left, what did I eat, what did I train, and what should I eat next? The energy ring, macro
+bars, meals, water, fasting, training credit and weight all share one budget. The visual
+language followed from that: near-black surfaces, one lime accent, tabular numerals and no
+images in the interface. A number should be the loudest thing on the screen.
+
+### 3. Put the food table on the device
+
+A local tracker is only useful if search is instant and works offline. The starter table is
+448 curated whole foods with household portions. A pair-bucket index turns a query into a
+scan of a few dozen rows; a thin bucket widens, and only a zero-result query gets one bounded
+edit-distance pass plus a synonym map. That is why `chikn`, `yoghurt` and `coke` resolve
+without a server. The same table feeds recipes, plates, the coach and the shopping list.
+
+### 4. Treat persistence as a product feature
+
+The diary is written to IndexedDB and mirrored synchronously to `localStorage`, so a warm
+launch paints before the database opens and a killed tab does not take the last entry with
+it. Saves are debounced and flushed on `pagehide` and `visibilitychange`. JSON export is the
+real backup; CSV is the escape hatch. The import path is deliberately conservative: merge
+by id, keep the newest copy, never duplicate a record, and validate before writing.
+
+### 5. Split the routes, then make the shell survive updates
+
+Today stayed eager; Plan, Train, Progress, Settings and every sheet became dynamic imports
+warmed on pointer/focus intent. The startup bundle fell from 315 KB to 158 KB. The service
+worker precaches the shell and every core route, but deliberately leaves the 454 KB barcode
+decoder out until the first camera scan. Updates were the hard part: a new worker must not
+strand an open tab that has not visited every route yet. The worker waits for the last Fuel
+window to close, and the page offers a one-tap Reload only after the new worker is active.
+
+### 6. Add judgement, not magic
+
+The food coach is the most opinionated feature and the most constrained. Restrictions are
+resolved fail-closed: unknown ingredients, “may contain” labels and unchecked imported
+recipes never become suggestions. A local safety gate blocks under-18s, medical-caution
+profiles, underweight fat-loss goals and targets below the intake floor. The weekly review
+offers one small change from the last completed Monday–Sunday week and never edits a target,
+a diary row or a habit. There is no model and no upload; it is arithmetic with a clear reason.
+
+### 7. Polish, measure, then cut
+
+The last pass was not about adding features. It was about making the existing ones legible:
+keyboard focus, 320 px layouts, reduced motion, the light palette, a waiting-update path,
+empty states, and honest “unknown” values for nutrients. Performance claims were measured
+rather than assumed — including the ones that did **not** improve. Launch time was not a
+reliable win after route splitting; the startup bytes and parse work were. The README says
+so, and the benchmark says so too.
+
+### Decisions that shaped the build
+
+| Decision | Why |
+| --- | --- |
+| Vanilla TypeScript, no UI framework | A food diary does not need a virtual DOM; the startup budget belongs to the user |
+| One CSS file with tokens | The light/dark swap is a variable change, not a second stylesheet |
+| Local-first, no account | Privacy is a product property, not a setting; export is the backup |
+| A curated local food table | Instant, offline and explainable beats a branded catalog that needs a server |
+| Route and sheet splitting | Today is the product; everything else can arrive on intent |
+| Pure functions for maths and rules | Testable, explainable, and reusable by a future on-device model |
+| A native PWA, not a wrapper | One build, no store review, full-screen install and real offline behaviour |
+| Fail-closed coach rules | A suggestion that cannot prove its ingredients is worse than no suggestion |
+
+### What was hard
+
+- **Per-meal budgets versus the daily ring.** The ring must stay the total while each meal
+  shows its own share. The split is computed from the daily budget, including exercise
+  credit, with the rounding remainder assigned to the largest share.
+- **Snapshots versus references.** A logged entry stores the nutrition it had at the time;
+  a recipe stores ingredients and derives nutrition on read. Both choices protect history,
+  but they solve different problems.
+- **Offline updates.** Cache the shell, never overwrite it with a newer index, and never let
+  a new worker take over while another tab still needs the old chunks.
+- **Search that stays fast as the table grows.** The index must cover mid-word matches and
+  abbreviations without scanning every food on the common path.
+- **A light theme that is actually light.** The first pass left several dark insets under
+  light ink. The polish pass found them in screenshots, not in a unit test; the fix is a
+  set of explicit light-theme surfaces plus a documented screenshot check.
+
+### What is deliberately absent
+
+No cloud sync, no account system, no branded product catalog, no native wrapper and no AI.
+Those are not unfinished corners; they are the boundaries that keep the app local, small and
+honest. The [long-form build notes](docs/guides/how-fuel-was-built.md) cover the trade-offs,
+the measurements that disappointed me, and the parts that remain unverified.
+
 ## Why it is fast and light
 
 | Decision | Effect |
@@ -111,7 +278,7 @@ need an explicit deploy; the working tree is not published automatically.
 | Two-letter bucketed search with a widening fallback | **0.010 ms** over 448 foods; **0.14 ms** over a synthetic 10,000-food index |
 | Derived recipe nutrition, cached per food set | 0.0002 ms for a three-ingredient recipe |
 | Canvas charts at device pixel ratio | no chart library, redraw only on resize |
-| Hand-written CSS, one file | 65.6 KB before compression (12.5 KB gzip) |
+| Hand-written CSS, one file | 68.0 KB before compression (12.8 KB gzip) |
 | Lazy 1D barcode decoder | 454 KB / 117 KB gzip, fetched only without BarcodeDetector, on the first scanner use |
 | Static build + service worker | instant launch and offline use after the first visit |
 
@@ -140,9 +307,9 @@ Production build, this machine, measured with the Performance API on a benchmark
 | Measure | Before the split | After the split |
 | --- | --- | --- |
 | Startup JavaScript | 315 KB · 92 KB gzip | **158 KB · 52 KB gzip** |
-| First-screen JS + CSS | 381 KB · 105 KB gzip | **224 KB · 64 KB gzip** |
-| Installed offline core | 446 KB | **432 KB** |
-| Entire production build | 900 KB | 921 KB |
+| First-screen JS + CSS | 381 KB · 105 KB gzip | **226 KB · 65 KB gzip** |
+| Installed offline core | 446 KB | **434 KB** |
+| Entire production build | 900 KB | 923 KB |
 
 The startup bundle is **2.00× smaller** and the first screen needs 41% fewer raw bytes. A
 clean mirror skips the migration pass on a warm launch; an older mirror migrates and
@@ -152,7 +319,7 @@ about 22 to 75 ms before and after, because browser and service-worker startup i
 fixed share and only about 18 ms is app work (evaluate the bundle, read the mirror, hydrate,
 build the screen). This is a byte and parse reduction, not a measured 2.5× launch speedup.
 
-Nor did the split halve installed bytes: the core was already 446 KB and is 432 KB now, while
+Nor did the split halve installed bytes: the core was already 446 KB and is 434 KB now, while
 the total build grew 12 KB from chunk overhead. The 454 KB barcode decoder remains outside
 the install, so the offline core is 47% of the build. Memory did not halve either: on the
 4,380-entry benchmark the JS heap stayed in the same 4–8 MB range before and after, with the
@@ -170,12 +337,12 @@ Store listings and install analyzers, December 2026:
 | MyFitnessPal, installed (Bitrise Size Analyzer) | 307.6 MB |
 | Cronometer, iOS App Store listing | 164.9 MB |
 | Cronometer, Android listing | 96 MB |
-| **Fuel, entire production build** | **921 KB** (startup 158 KB + CSS 66 KB + lazy screens 169 KB + icons 59 KB + lazy scanner 454 KB + shell 14.6 KB) |
+| **Fuel, entire production build** | **923 KB** (startup 158 KB + CSS 68 KB + lazy screens 169 KB + icons 59 KB + lazy scanner 454 KB + shell 14.6 KB) |
 
 The whole app — HTML, CSS, JS, five icons, manifest and service worker — is smaller than a
-single screenshot from either rival. The **installed offline core is 432 KB, 47% of the
+single screenshot from either rival. The **installed offline core is 434 KB, 47% of the
 build**: every screen works offline, while the 454 KB barcode decoder is left out until the
-first camera scan. Against MyFitnessPal's installed size the whole build is roughly **335×**
+first camera scan. Against MyFitnessPal's installed size the whole build is roughly **333×**
 less storage; the compressed first load is about **65 KB**, plus **117 KB** only on the first
 camera scan in a browser without BarcodeDetector.
 
@@ -232,6 +399,18 @@ registered only in production builds, so development never serves stale assets.
 - **iPhone / iPad / Safari** — Share → *Add to Home Screen*.
 
 Once installed it runs full screen, starts from cache and works with no connection.
+
+## Guides
+
+The README is the tour. These are the manuals, for people who want the whole workflow or
+want to change the code.
+
+| Guide | What it covers |
+| --- | --- |
+| [Using Fuel](docs/guides/using-fuel.md) | Install, onboarding, logging, portions, barcodes, recipes, plates, planning, training, progress, backups and troubleshooting |
+| [How Fuel was built](docs/guides/how-fuel-was-built.md) | The full build story: constraints, phases, architecture decisions, performance work, hard bugs and what is still unverified |
+| [Developing Fuel](docs/guides/development.md) | Local setup, scripts, state flow, persistence, adding routes/sheets/foods, testing, release and deployment |
+| [Changelog](CHANGELOG.md) | What changed in each release |
 
 ## Architecture
 
@@ -422,6 +601,48 @@ in `nutrition.ts`, so a small on-device model could be added later as a consumer
 state — reading today's log and target, writing only suggestions — without touching the UI
 or the data model. That work is intentionally absent.
 
+## FAQ
+
+**Do I need an account?** No. Fuel has no sign-up, no profile server and no analytics. The
+first-run sheet asks for the numbers needed to calculate a target, and that is it.
+
+**Does it sync between devices?** Not by itself. Export a JSON backup on one device and
+import it on another; the merge import adds new records and keeps the newest copy of a
+conflict without duplicating ids. Cloud sync is deliberately out of scope.
+
+**Does it work offline?** After the first successful load, yes. The installed shell and
+every core screen are cached; the barcode decoder is fetched only when you first open the
+scanner. A brand-new device with no connection cannot load the app until it has visited once.
+
+**Where is my data?** In this browser's IndexedDB, with a synchronous `localStorage` mirror
+for warm starts and crash recovery. Clearing site data deletes it. Use **Settings → Export
+JSON** and keep the file somewhere else; that export is the backup.
+
+**Why only 448 foods?** The table is a curated set of common whole foods at per-100 g values.
+It is intentionally not a branded catalog: that would require a network product database and
+a different privacy trade-off. Custom foods and quick calories cover labels and eating out.
+
+**Can I scan any product barcode?** You can scan a code, but Fuel only resolves codes you
+have linked to a local food, custom food or recipe. It never sends a barcode to a catalog.
+A one-time link turns the next scan into a portion sheet.
+
+**Is the food coach medical advice?** No. It is a suggestion tool with fail-closed diet and
+allergen rules. It never changes your target and it blocks profiles where a suggestion would
+be unsafe. Talk to a qualified professional for medical or dietetic advice.
+
+**Why a PWA instead of an App Store app?** One build, no wrapper, no store review and no
+300 MB download. You install it from the browser; it runs full screen and offline. Native
+wrappers are possible later without changing the data model.
+
+**Is there AI in it?** No. Insights and the weekly review are arithmetic over selectors. No
+model, no API key and no upload. A local model could later consume the same pure functions,
+but that work is intentionally absent from this build.
+
+**Why is the first load bigger than the installed core?** The first load includes the shell,
+CSS and startup JavaScript; the installed core also includes every lazy route and sheet but
+deliberately excludes the 454 KB barcode decoder. See [Why it is fast and light](#why-it-is-fast-and-light)
+for the measured numbers.
+
 ## Verification
 
 - `.github/workflows/ci.yml` runs `npm ci`, the production build and the full test suite on
@@ -511,7 +732,11 @@ or the data model. That work is intentionally absent.
 - Offline and size checks: after stopping the preview server, all five routes and the food
   sheet still opened from the build-stamped service-worker cache, including deep-link
   reloads at `#plan` and `#settings`. The cache held 22 core files and no barcode decoder;
-  startup JS was 158.5 KB and the installed core 432 KB.
+  startup JS was 158.5 KB and the installed core 434 KB.
+- Release 2.1.2 checks: the production build, the strict type check and all 219 tests pass.
+  The screenshot pass was made at 390 px and 1280 px in both palettes against the production
+  build; it caught and fixed unreadable light-theme insets on the hero, rail, progress tiles
+  and form surfaces. The README screenshots are the resulting captures, not mockups.
 
 Not exercised end to end: live camera detection, the real ZXing decoder, torch control or
 photo decoding in this camera-less preview host; CSV download in a browser save dialog, the

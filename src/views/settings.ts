@@ -235,7 +235,7 @@ export function renderSettings(host: HTMLElement): void {
         <h2 class="card__title">Food coach</h2>
         <span class="card__meta">${coachStatusLabel}</span>
       </div>
-      <p class="fine">Diet and allergen rules for “What fits?”. Suggestions use one realistic serving and never change your target.</p>
+      <p class="fine">Diet and allergen rules for “What fits?”. Suggestions use up to three realistic servings and never change your target.</p>
       <div class="chips chips--wrap">
         ${coachRules.length ? coachRules.map((rule) => `<span class="chip chip--static">${escapeHtml(rule)}</span>`).join('') : '<span class="chip chip--static">No rules selected</span>'}
       </div>

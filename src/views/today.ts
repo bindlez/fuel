@@ -64,6 +64,8 @@ import { summarizeBlocked } from '../lib/coach/blockedSummary';
 const RING_R = 56;
 const RING_C = 2 * Math.PI * RING_R;
 const BACKUP_DISMISS_KEY = 'fuel.backup.dismissed';
+/** The coach card shows alternatives, not a single prescription. */
+const COACH_CANDIDATE_LIMIT = 3;
 
 function mealForNow(): (typeof MEALS)[number] {
   const hour = new Date().getHours();
@@ -138,7 +140,7 @@ export function renderToday(host: HTMLElement, date: string, go: (date: string) 
           restrictions: coach.restrictions,
           dailyRemaining: remaining,
           mealRemaining: (mealBudget[MEALS.indexOf(usualMeal)] ?? 0) - coachMealKcal,
-          limit: 3,
+          limit: COACH_CANDIDATE_LIMIT,
         })
       : null;
   // Recipes and plates are both compound candidates. A typed summary keeps a
@@ -185,7 +187,7 @@ export function renderToday(host: HTMLElement, date: string, go: (date: string) 
             <h2 class="card__title">${icon('check', 16)} What fits?</h2>
             <span class="card__meta">${coachResult.fitCount} ${coachResult.fitCount === 1 ? 'option' : 'options'}</span>
           </div>
-          <p class="coach-card__lead">One realistic serving that fits your remaining budget for ${MEAL_LABEL[usualMeal].toLowerCase()} and passes every food rule.</p>
+          <p class="coach-card__lead">Up to three realistic servings that fit your remaining budget for ${MEAL_LABEL[usualMeal].toLowerCase()} and pass every food rule.</p>
           ${coachGate.maintainOnly && coachGate.cautions[0] ? `<p class="fine fine--warn">${escapeHtml(coachGate.cautions[0].message)}</p>` : ''}
           ${
             candidates.length

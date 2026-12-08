@@ -4437,6 +4437,9 @@ ul {
 
 /* -------------------------------------------------------------- light -- */
 
+/* Explicit light and system-light are kept as two blocks: CSS cannot combine an
+   attribute selector with a media query without a preprocessor. Every surface that
+   needs an override is mirrored below; the screenshot pass checks both paths. */
 html[data-theme="light"] {
   --bg: #f6f7f3;
   --surface: #ffffff;
@@ -4447,10 +4450,10 @@ html[data-theme="light"] {
   --line-soft: #e7ebe1;
   --text: #14181a;
   --muted: #4f5a5e;
-  --dim: #6b777b;
-  --lime: #5d8500;
-  --lime-soft: rgba(93, 133, 0, 0.1);
-  --lime-line: rgba(93, 133, 0, 0.42);
+  --dim: #5d686c;
+  --lime: #4f7500;
+  --lime-soft: rgba(79, 117, 0, 0.1);
+  --lime-line: rgba(79, 117, 0, 0.42);
   --cyan: #0b7a80;
   --amber: #a95f00;
   --red: #bf3b2e;
@@ -4469,10 +4472,10 @@ html[data-theme="light"] {
     --line-soft: #e7ebe1;
     --text: #14181a;
     --muted: #4f5a5e;
-    --dim: #6b777b;
-    --lime: #5d8500;
-    --lime-soft: rgba(93, 133, 0, 0.1);
-    --lime-line: rgba(93, 133, 0, 0.42);
+    --dim: #5d686c;
+    --lime: #4f7500;
+    --lime-soft: rgba(79, 117, 0, 0.1);
+    --lime-line: rgba(79, 117, 0, 0.42);
     --cyan: #0b7a80;
     --amber: #a95f00;
     --red: #bf3b2e;
@@ -4483,7 +4486,7 @@ html[data-theme="light"] {
 html[data-theme="light"] body,
 html:not([data-theme]) body {
   background:
-    radial-gradient(900px 460px at 50% -180px, rgba(93, 133, 0, 0.06), transparent 70%),
+    radial-gradient(900px 460px at 50% -180px, rgba(79, 117, 0, 0.06), transparent 70%),
     var(--bg);
 }
 
@@ -4501,10 +4504,63 @@ html[data-theme="light"] .tabbar {
 
 html[data-theme="light"] .scan-hit,
 html[data-theme="light"] .barcode-note,
-html[data-theme="light"] .hero,
 html[data-theme="light"] .usual__item,
 html[data-theme="light"] .meal__empty {
   background-color: var(--surface);
+}
+
+/* The hero keeps its own gradient so it reads as the app's headline surface. */
+html[data-theme="light"] .hero {
+  background:
+    radial-gradient(120% 120% at 0% 0%, rgba(79, 117, 0, 0.1), transparent 55%),
+    linear-gradient(160deg, var(--surface), var(--surface-2) 70%);
+}
+
+html[data-theme="light"] .hero::after {
+  background-image: radial-gradient(rgba(20, 24, 26, 0.08) 0.5px, transparent 0.5px);
+}
+
+html[data-theme="light"] .rail,
+html[data-theme="light"] .onboard__actions {
+  background: var(--surface);
+}
+
+html[data-theme="light"] .rail__link:hover {
+  background: rgba(20, 24, 26, 0.045);
+}
+
+html[data-theme="light"] .target-preview,
+html[data-theme="light"] .coach-card__empty,
+html[data-theme="light"] .coach-safety,
+html[data-theme="light"] .strength-block,
+html[data-theme="light"] .weight-form__input,
+html[data-theme="light"] .portion__field,
+html[data-theme="light"] .repeat-preview,
+html[data-theme="light"] .review,
+html[data-theme="light"] .measure {
+  background: var(--surface-2);
+}
+
+html[data-theme="light"] .strength-set__input,
+html[data-theme="light"] .strength-add select {
+  background: var(--surface);
+}
+
+html[data-theme="light"] .search__clear,
+html[data-theme="light"] .steps li::before {
+  background: var(--surface-3);
+}
+
+html[data-theme="light"] .wellness__bar {
+  background: var(--line);
+}
+
+html[data-theme="light"] .heat__d {
+  background: var(--line-soft);
+}
+
+html[data-theme="light"] .sheet__panel {
+  border-color: var(--line);
 }
 
 html[data-theme="light"] .ring__track {
@@ -4536,10 +4592,62 @@ html[data-theme="light"] .toast {
 
   html:not([data-theme]) .scan-hit,
   html:not([data-theme]) .barcode-note,
-  html:not([data-theme]) .hero,
   html:not([data-theme]) .usual__item,
   html:not([data-theme]) .meal__empty {
     background-color: var(--surface);
+  }
+
+  html:not([data-theme]) .hero {
+    background:
+      radial-gradient(120% 120% at 0% 0%, rgba(79, 117, 0, 0.1), transparent 55%),
+      linear-gradient(160deg, var(--surface), var(--surface-2) 70%);
+  }
+
+  html:not([data-theme]) .hero::after {
+    background-image: radial-gradient(rgba(20, 24, 26, 0.08) 0.5px, transparent 0.5px);
+  }
+
+  html:not([data-theme]) .rail,
+  html:not([data-theme]) .onboard__actions {
+    background: var(--surface);
+  }
+
+  html:not([data-theme]) .rail__link:hover {
+    background: rgba(20, 24, 26, 0.045);
+  }
+
+  html:not([data-theme]) .target-preview,
+  html:not([data-theme]) .coach-card__empty,
+  html:not([data-theme]) .coach-safety,
+  html:not([data-theme]) .strength-block,
+  html:not([data-theme]) .weight-form__input,
+  html:not([data-theme]) .portion__field,
+  html:not([data-theme]) .repeat-preview,
+  html:not([data-theme]) .review,
+  html:not([data-theme]) .measure {
+    background: var(--surface-2);
+  }
+
+  html:not([data-theme]) .strength-set__input,
+  html:not([data-theme]) .strength-add select {
+    background: var(--surface);
+  }
+
+  html:not([data-theme]) .search__clear,
+  html:not([data-theme]) .steps li::before {
+    background: var(--surface-3);
+  }
+
+  html:not([data-theme]) .wellness__bar {
+    background: var(--line);
+  }
+
+  html:not([data-theme]) .heat__d {
+    background: var(--line-soft);
+  }
+
+  html:not([data-theme]) .sheet__panel {
+    border-color: var(--line);
   }
 
   html:not([data-theme]) .ring__track {
