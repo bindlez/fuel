@@ -5,7 +5,7 @@
  */
 import { FOODS, FOOD_BY_ID, type Food } from '../data/foods';
 import { uid } from './format';
-import { save } from './db';
+import { save, writeMirror } from './db';
 import { addDays, daysBetween, todayKey } from './date';
 import {
   autoTargets,
@@ -213,6 +213,8 @@ export interface AppState {
   version: 3;
   /** Monotonic write timestamp, used to pick the freshest snapshot on load. */
   savedAt?: number;
+  /** Written by migrate/commit: the snapshot already has current shape and defaults. */
+  clean?: boolean;
   entries: Entry[];
   workouts: Workout[];
   weights: WeightLog[];
@@ -325,6 +327,7 @@ export function emptyState(): AppState {
   return {
     version: 3,
     savedAt: 0,
+    clean: true,
     entries: [],
     workouts: [],
     weights: [],
@@ -362,6 +365,7 @@ export function subscribe(listener: () => void): () => void {
 function commit(options?: { silent?: boolean }): void {
   boostsCache = null;
   state.savedAt = Date.now();
+  state.clean = true;
   save(state);
   if (!options?.silent) for (const listener of listeners) listener();
 }
@@ -481,6 +485,7 @@ export function migrate(raw: unknown): AppState {
   return {
     version: 3,
     savedAt: num((data as { savedAt?: unknown }).savedAt, 0, 0, Number.MAX_SAFE_INTEGER),
+    clean: true,
     entries: Array.isArray(data.entries) ? data.entries.filter(isEntry).map(sanitizeEntry) : [],
     workouts: Array.isArray(data.workouts) ? data.workouts.filter(isWorkout).map(sanitizeWorkout) : [],
     weights: dedupeWeights(
@@ -971,11 +976,69 @@ function dedupeWeights(logs: WeightLog[]): WeightLog[] {
   return [...byDate.values()];
 }
 
-export function hydrate(loaded: unknown): void {
-  state = migrate(loaded);
+const CLEAN_RECORD_CHECKS = [
+  ['entries', isEntry],
+  ['workouts', isWorkout],
+  ['weights', isWeight],
+  ['water', isWater],
+  ['fasts', isFast],
+  ['strength', isStrengthSession],
+  ['measurements', isMeasurement],
+  ['vitals', isVital],
+  ['notes', isNote],
+  ['plan', isPlanItem],
+  ['barcodes', (value: unknown) => sanitizeBarcodeLink(value) !== null],
+  ['plates', isPlate],
+  ['favorites', (value: unknown) => typeof value === 'string'],
+  ['customFoods', isFood],
+  ['recipes', isRecipe],
+] as const;
+
+/**
+ * The sync mirror is written by this module, so a clean snapshot can skip the
+ * full migration pass on a warm launch. Anything old, incomplete or edited by
+ * hand fails these shape checks and falls back to migrate().
+ */
+function isCleanState(value: unknown): value is AppState {
+  if (!value || typeof value !== 'object') return false;
+  const data = value as Partial<AppState>;
+  if (data.version !== 3 || data.clean !== true) return false;
+  if (typeof data.savedAt !== 'number' || typeof data.onboarded !== 'boolean') return false;
+  if (!data.settings?.profile || !data.settings.habits || !data.settings.coach) return false;
+  if (typeof data.settings.manual !== 'boolean' || !data.settings.manualTargets) return false;
+  if (!data.portions || typeof data.portions !== 'object') return false;
+  for (const grams of Object.values(data.portions)) {
+    if (typeof grams !== 'number' || !Number.isFinite(grams) || grams <= 0) return false;
+  }
+  for (const [key, check] of CLEAN_RECORD_CHECKS) {
+    const list = data[key];
+    if (!Array.isArray(list) || !list.every((item) => check(item))) return false;
+  }
+  return true;
+}
+
+function adopt(next: AppState): void {
+  state = next;
   boostsCache = null;
   invalidateFoods();
   for (const listener of listeners) listener();
+}
+
+export function hydrate(loaded: unknown): void {
+  adopt(migrate(loaded));
+}
+
+/** Warm path for localStorage; falls back to full migration when not clean. */
+export function hydrateMirror(loaded: unknown): void {
+  if (isCleanState(loaded)) {
+    adopt(loaded);
+    return;
+  }
+  const migrated = migrate(loaded);
+  adopt(migrated);
+  // Upgrade the mirror once so the next launch can take the fast path. This
+  // deliberately does not write IndexedDB, which may still hold a newer state.
+  writeMirror(migrated);
 }
 
 /* ---------------------------------------------------------------- foods -- */

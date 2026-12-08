@@ -30,13 +30,32 @@ function openDb(): Promise<IDBDatabase> {
       reject(error);
       return;
     }
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (db: IDBDatabase) => {
+      if (settled) {
+        db.close();
+        return;
+      }
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(db);
+    };
+    const fail = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      reject(error);
+    };
+    // A corrupt or blocked database must not hold the first paint forever.
+    timer = setTimeout(() => fail(new Error('IndexedDB open timed out')), 1500);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB open failed'));
-    request.onblocked = () => reject(new Error('IndexedDB blocked'));
+    request.onsuccess = () => finish(request.result);
+    request.onerror = () => fail(request.error ?? new Error('IndexedDB open failed'));
+    request.onblocked = () => fail(new Error('IndexedDB blocked'));
   });
   return dbPromise;
 }
@@ -57,11 +76,34 @@ export async function load(): Promise<AppState | null> {
   let fromIdb: AppState | null = null;
   try {
     const db = await openDb();
+    // Opening can succeed while a read transaction stalls (a wedged browser
+    // profile or a corrupt database). Do not hold first paint behind it.
     const value = await new Promise<unknown>((resolve, reject) => {
-      const tx = db.transaction(STORE, 'readonly');
-      const request = tx.objectStore(STORE).get(KEY);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error('read failed'));
+      let settled = false;
+      let readTimer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (next: unknown) => {
+        if (settled) return;
+        settled = true;
+        if (readTimer) clearTimeout(readTimer);
+        resolve(next);
+      };
+      const fail = (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        if (readTimer) clearTimeout(readTimer);
+        reject(error);
+      };
+      try {
+        const tx = db.transaction(STORE, 'readonly');
+        const request = tx.objectStore(STORE).get(KEY);
+        request.onsuccess = () => finish(request.result);
+        request.onerror = () => fail(request.error ?? new Error('read failed'));
+        tx.onabort = () => fail(tx.error ?? new Error('read aborted'));
+        tx.onerror = () => fail(tx.error ?? new Error('read failed'));
+        readTimer = setTimeout(() => fail(new Error('IndexedDB read timed out')), 1500);
+      } catch (error) {
+        fail(error);
+      }
     });
     if (value && typeof value === 'object') fromIdb = value as AppState;
   } catch {
@@ -77,13 +119,18 @@ export async function load(): Promise<AppState | null> {
   return (fromIdb.savedAt ?? 0) >= (fromLs.savedAt ?? 0) ? fromIdb : fromLs;
 }
 
-function writeNow(state: AppState): void {
-  // Mirror in localStorage as a safety net: a few KB, synchronous and instant.
+/** Update only the synchronous mirror; never touch IndexedDB. */
+export function writeMirror(state: AppState): void {
   try {
     localStorage.setItem(LS_KEY, JSON.stringify(state));
   } catch {
     /* quota or private mode — ignore, IndexedDB is the primary store */
   }
+}
+
+function writeNow(state: AppState): void {
+  // Mirror in localStorage as a safety net: a few KB, synchronous and instant.
+  writeMirror(state);
 
   if (mode === 'localstorage') return;
 

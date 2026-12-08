@@ -5,6 +5,8 @@
 
 export type ThemePreference = 'system' | 'dark' | 'light';
 
+// public/theme-init.js reads the same key before modules load. Keep the two in
+// sync: moving this key would otherwise flash the wrong theme on launch.
 const KEY = 'fuel.theme';
 const LIGHT_QUERY = '(prefers-color-scheme: light)';
 let watchingSystem = false;

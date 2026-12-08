@@ -4,7 +4,7 @@ A calorie and training tracker that opens instantly, works with no signal and ke
 byte of your data on your own device. Installable from the browser on Android and iPhone.
 
 One build, one codebase: a PWA rather than two native binaries. That choice is what makes
-it possible to be roughly 342× smaller than the apps it is competing with.
+it possible to be roughly 335× smaller than the apps it is competing with.
 
 No account. No server. No analytics. No spinners.
 
@@ -13,8 +13,8 @@ No account. No server. No analytics. No spinners.
 - **Demo:** [fuel-n81xlm-preview.freebuff.site](https://fuel-n81xlm-preview.freebuff.site)
 - **Release:** [fuel-n81xlm.freebuff.site](https://fuel-n81xlm.freebuff.site)
 
-The live demo currently serves the phase-one build. Phase two is built, tested and committed
-locally in this repository; it has not been pushed or deployed, and no release has been tagged.
+The live demo follows the last deployed build and can lag this working tree. The current
+production build passes locally; deploying it is a separate, explicit step.
 
 ## What it does
 
@@ -103,14 +103,15 @@ locally in this repository; it has not been pushed or deployed, and no release h
 
 | Decision | Effect |
 | --- | --- |
-| No UI framework, no virtual DOM | 315.3 KB main JS before compression (92.2 KB gzip) |
+| No UI framework, no virtual DOM | 158.0 KB startup JS before compression (51.7 KB gzip) |
+| Route and sheet splitting | Plan/Train/Progress/Settings and every sheet load on demand; Today stays eager |
 | No webfonts, no UI images, no icon font | first paint needs no extra requests |
 | In-memory state, write-behind IndexedDB | a log action never waits for disk |
 | Mirror first, IndexedDB second | a warm start paints without waiting for the database |
 | Two-letter bucketed search with a widening fallback | **0.010 ms** over 448 foods; **0.14 ms** over a synthetic 10,000-food index |
 | Derived recipe nutrition, cached per food set | 0.0002 ms for a three-ingredient recipe |
 | Canvas charts at device pixel ratio | no chart library, redraw only on resize |
-| Hand-written CSS, one file | 65.2 KB before compression (12.4 KB gzip) |
+| Hand-written CSS, one file | 65.6 KB before compression (12.5 KB gzip) |
 | Lazy 1D barcode decoder | 454 KB / 117 KB gzip, fetched only without BarcodeDetector, on the first scanner use |
 | Static build + service worker | instant launch and offline use after the first visit |
 
@@ -133,15 +134,31 @@ synonym map. The common path never runs that pass. On the 10,000-food index a qu
 
 ### First render
 
-Production build, this machine, measured with the Performance API:
+Production build, this machine, measured with the Performance API on a benchmark diary with
+**4,380 entries**, 104 weigh-ins and 156 workouts:
 
-- **17 ms** on a warm repeat launch (cached shell, synchronous mirror, onboarding already done)
-- **53 ms** on a fresh incognito first launch, including first-run setup
+| Measure | Before the split | After the split |
+| --- | --- | --- |
+| Startup JavaScript | 315 KB · 92 KB gzip | **158 KB · 52 KB gzip** |
+| First-screen JS + CSS | 381 KB · 105 KB gzip | **224 KB · 64 KB gzip** |
+| Installed offline core | 446 KB | **431 KB** |
+| Entire production build | 900 KB | 919 KB |
 
-These are spot measurements on this machine, not a promised range; the first launch also
-pays for module parsing, browser cache warmth and opening IndexedDB. A mid-range phone will
-be slower, but the shape holds: the repeat launch never waits for the database, because the
-mirror is read synchronously and IndexedDB reconciles a moment later if it has anything newer.
+The startup bundle is **2.00× smaller** and the first screen needs 41% fewer raw bytes. A
+clean mirror skips the migration pass on a warm launch; an older mirror migrates and
+upgrades itself once, then takes the fast path on the next launch.
+Launch time was **not** a reliable win on this machine: warm `fuel-ready` samples ranged from
+about 22 to 75 ms before and after, because browser and service-worker startup is a large
+fixed share and only about 18 ms is app work (evaluate the bundle, read the mirror, hydrate,
+build the screen). This is a byte and parse reduction, not a measured 2.5× launch speedup.
+
+Nor did the split halve installed bytes: the core was already 446 KB and is 431 KB now, while
+the total build grew 12 KB from chunk overhead. The 454 KB barcode decoder remains outside
+the install, so the offline core is 47% of the build. Memory did not halve either: on the
+4,380-entry benchmark the JS heap stayed in the same 4–8 MB range before and after, with the
+entries dominating. These are spot measurements on this machine, not a promised range. The
+repeat launch never waits for the database: the mirror is read synchronously and IndexedDB
+reconciles a moment later if it has anything newer.
 
 ### Size against the leaders
 
@@ -153,12 +170,14 @@ Store listings and install analyzers, December 2026:
 | MyFitnessPal, installed (Bitrise Size Analyzer) | 307.6 MB |
 | Cronometer, iOS App Store listing | 164.9 MB |
 | Cronometer, Android listing | 96 MB |
-| **Fuel, entire production build** | **900 KB** (app shell 387 KB + icons 59 KB + lazy scanner 454 KB) |
+| **Fuel, entire production build** | **919 KB** (startup 158 KB + CSS 66 KB + lazy screens 169 KB + icons 59 KB + lazy scanner 454 KB + shell 13 KB) |
 
 The whole app — HTML, CSS, JS, five icons, manifest and service worker — is smaller than a
-single screenshot from either rival. Against MyFitnessPal's installed size that is roughly
-**342×** less storage; the compressed first load is about **106 KB**, plus **117 KB** only on
-the first camera scan in a browser without BarcodeDetector.
+single screenshot from either rival. The **installed offline core is 431 KB, 47% of the
+build**: every screen works offline, while the 454 KB barcode decoder is left out until the
+first camera scan. Against MyFitnessPal's installed size the whole build is roughly **335×**
+less storage; the compressed first load is about **65 KB**, plus **117 KB** only on the first
+camera scan in a browser without BarcodeDetector.
 
 That is a real difference in kind, not a benchmark trick: there is no framework runtime, no
 image assets in the interface and no network work at all.
@@ -171,9 +190,17 @@ image assets in the interface and no network work at all.
 - **IndexedDB** for persistence, mirrored to `localStorage` as a safety net. Saves are
   debounced and flushed on `pagehide`/`visibilitychange`. On boot the mirror paints first
   and IndexedDB replaces it only if it holds a newer snapshot.
-- **Service worker**: repeat launches are served the cached shell before the network, which
-  is refreshed in the background. Install precaches the hashed JS/CSS referenced by the
-  shell, so the installed app opens offline even before a second controlled visit.
+- **Route and sheet splitting**: Today is the only eager view. Plan, Train, Progress,
+  Settings and every sheet are dynamic imports, warmed on pointer/focus intent and cached
+  after first use. The startup bundle drops from 315 KB to 158 KB.
+- **Service worker**: repeat launches are served the cached shell before the network. A new
+  build installs its own cache and waits for open pages to close before taking over, so an
+  old page never loses chunks it has not visited yet; a waiting update offers a one-tap
+  Reload. Install reads `asset-manifest.json`
+  and precaches the shell plus every core screen chunk; if that manifest cannot be read the
+  install fails and the previous worker stays live. The optional scanner is excluded. Cache
+  matches ignore `Vary: Origin` — Vite's preview sends it, while a module import sends an
+  Origin header, and without that the offline route would miss its precached chunk.
 - **Search** is a prepared index with two-character pair buckets. Nothing is fetched and
   the common path never fuzzy-scans; a thin bucket widens, and only a zero-result query gets
   one bounded edit pass plus the synonym map.
@@ -190,7 +217,7 @@ image assets in the interface and no network work at all.
 npm install
 npm run dev -- --host 127.0.0.1   # http://127.0.0.1:5173
 npm run build                     # type-check, then production build into dist/
-npm test                          # 187 unit tests (Bun test runner)
+npm test                          # 205 unit tests (Bun test runner)
 npm run bench                     # engine benchmark (needs Bun)
 npm run icons                     # regenerate PWA icons
 ```
@@ -210,7 +237,10 @@ Once installed it runs full screen, starts from cache and works with no connecti
 
 ```
 index.html                 app shell, inline boot styles, PWA meta
+public/theme-init.js       pre-paint theme restore (kept outside the module graph)
 src/main.ts                boot, shell, tab routing, global actions
+src/ui/routes.ts           route names, validation and intent preloads
+src/ui/actions.ts          lazy sheet entry points and one-dialog guard
 src/styles.css             complete design system and responsive layout
 src/views/today.ts         energy ring, macros, meals, water, fasting, training, weight
 src/views/plan.ts          seven-day recipe planner and live shopping list
@@ -240,6 +270,7 @@ src/lib/insights.ts        eight local insight rules over logged data (pure)
 src/lib/rest.ts            rest countdown persisted across tabs (pure clock maths)
 src/lib/theme.ts           system/dark/light appearance preference
 src/lib/export.ts          JSON/CSV download and the backup timestamp
+src/lib/backup-import.ts   bounded, testable backup file parsing
 src/lib/nutrition.ts       BMR/TDEE, macro targets, MET burn (pure)
 src/lib/recipes.ts         ingredient maths, per-serving Food derivation (pure)
 src/lib/coach/restrictions.ts restriction registry resolution, recipes/plates, fail-closed filters (pure)
@@ -259,12 +290,20 @@ src/data/foodRestrictions.ts curated tags and the single/composite coverage gate
 src/data/activities.ts     MET table
 src/data/exercises.ts      strength library, volume, personal bests (pure)
 scripts/bench.ts           engine benchmark with assertions
+scripts/sw-version.mjs     build-derived service-worker cache name
 scripts/make-icons.mjs     dependency-free PNG icon generator
 tests/core.test.ts         dates, targets, units, trends, recipes, snapshots, import safety, search
 tests/complete.test.ts     v2 migration, water, fasting, notes, vitals, copy, plans, strength, custom foods, maintenance
 tests/insights.test.ts     insight rules, their numbers and their sample guards
 tests/coach.test.ts        coverage gate, fail-closed resolution, recipes/plates, safety and What fits
 tests/coach-phase-two.test.ts weekly one-change review, decisions and the legacy recipe rebuild
+tests/actions.test.ts      lazy sheet loading, duplicate guard and onboarding race
+tests/mirror.test.ts       clean mirror fast path, legacy fallback and one-time upgrade
+tests/routes.test.ts       tab validation and harmless no-op preloads
+tests/sw-version.test.ts   CSS, shell and order sensitivity of the cache name
+tests/backup-import.test.ts wrapped/bare backups, malformed files and the size ceiling
+tests/sites-worker.test.ts security and revalidation headers on the Sites worker
+tests/production-assets.test.ts manifest, icon files and no-inline-script shell
 ```
 
 ### Data model
@@ -329,8 +368,10 @@ portion are derived on read, so every future log follows the ingredient values.
 
 Apart from loading the app and, where needed, its local fallback decoder chunk, it makes no
 network requests: no APIs, analytics, fonts or remote scripts. A restrictive
-Content-Security-Policy blocks third-party scripts, including analytics a host might inject.
-The service worker refreshes those assets in the background. The fallback decoder is a
+Content-Security-Policy blocks third-party scripts and inline scripts, including analytics a
+host might inject.
+The service worker serves the installed shell from cache; a new build installs a new
+versioned cache, so open pages keep the chunks they started with. The fallback decoder is a
 bundled local chunk fetched on demand and never uploads camera frames. There is no account.
 Food-coach restrictions, local ingredient tags, weekly review decisions and the
 medical-caution flag stay on this device and are omitted from JSON backups and merges. They
@@ -383,8 +424,10 @@ or the data model. That work is intentionally absent.
 
 ## Verification
 
+- `.github/workflows/ci.yml` runs `npm ci`, the production build and the full test suite on
+  every push and pull request.
 - `npm run build` — TypeScript strict type-check plus production build.
-- `npm test` — 187 tests / 1,287 assertions covering date-key arithmetic, target maths, unit
+- `npm test` — 205 tests / 1,354 assertions covering date-key arithmetic, target maths, unit
   round-trips, weight-trend rules and profile-weight restoration, recipe nutrition and
   portions, entry-snapshot scaling, import sanitisation, merge-import conflict rules,
   search ranking, typo and synonym recall, per-meal and rolling-week maths (including
@@ -465,10 +508,14 @@ or the data model. That work is intentionally absent.
   recipe whose food is gone (Needs repair row, remove the missing row, save, then a normal
   recipe row). No horizontal overflow was measured in the recipe rows, the tag editor or the
   hidden-compound notice.
+- Offline and size checks: after stopping the preview server, all five routes and the food
+  sheet still opened from the build-stamped service-worker cache, including deep-link
+  reloads at `#plan` and `#settings`. The cache held 22 core files and no barcode decoder;
+  startup JS was 158.0 KB and the installed core 431 KB.
 
 Not exercised end to end: live camera detection, the real ZXing decoder, torch control or
 photo decoding in this camera-less preview host; CSV download in a browser save dialog, the
 system print dialog and paper output, custom-food edit/delete confirmation, measurement
-delete, service-worker offline install, iOS Safari install, an import of an externally
-edited file through a real file picker, and screen-reader traversal. The CSV contents themselves are
-covered by a test, including cardio and spreadsheet-formula neutralisation.
+delete, iOS Safari install, an import of an externally edited file through a real file
+picker, and screen-reader traversal. The CSV contents themselves are covered by a test,
+including cardio and spreadsheet-formula neutralisation.

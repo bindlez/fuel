@@ -140,6 +140,34 @@ ul {
   padding-top: 14px;
 }
 
+.content:focus {
+  outline: none;
+}
+
+.content:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: -2px;
+}
+
+.skip-link {
+  position: fixed;
+  top: calc(8px + env(safe-area-inset-top, 0px));
+  left: 8px;
+  z-index: 100;
+  transform: translateY(-200%);
+  transition: transform 120ms var(--ease);
+}
+
+.skip-link:focus-visible {
+  transform: none;
+}
+
+/* Keep the old screen visible but visibly inert while a route chunk arrives. */
+.view[aria-busy='true'] {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
 /* The view container persists; its children are rebuilt on every render. */
 .view > * {
   animation: view-in 220ms var(--ease);
@@ -152,9 +180,9 @@ ul {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 54px;
+  height: calc(54px + env(safe-area-inset-top, 0px));
   margin: 0 -14px;
-  padding: 0 14px;
+  padding: env(safe-area-inset-top, 0px) 14px 0;
   background: rgba(8, 9, 10, 0.86);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);

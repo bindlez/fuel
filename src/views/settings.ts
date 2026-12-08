@@ -29,6 +29,11 @@ import { mountProfileForm, targetsMarkup } from '../ui/profile-form';
 import { openFoodsSheet } from '../ui/sheets/foods';
 import { openCoachSetupSheet } from '../ui/sheets/coach';
 import { ALLERGEN_LABEL, DIET_LABEL } from '../lib/coach/types';
+import {
+  BackupParseError,
+  MAX_BACKUP_BYTES,
+  parseBackup,
+} from '../lib/backup-import';
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
@@ -65,19 +70,22 @@ function importData(): void {
       input.remove();
       return;
     }
+    if (file.size > MAX_BACKUP_BYTES) {
+      input.remove();
+      toast('That backup is larger than 25 MB');
+      return;
+    }
     const reader = new FileReader();
+    reader.onerror = reader.onabort = () => {
+      input.remove();
+      toast('Could not read that backup');
+    };
     reader.onload = () => {
       input.remove();
       try {
-        const parsed = JSON.parse(String(reader.result)) as { state?: unknown } | unknown;
-        const payload =
-          parsed && typeof parsed === 'object' && 'state' in parsed
-            ? (parsed as { state: unknown }).state
-            : parsed;
-        const entries = (payload as { entries?: unknown } | null)?.entries;
-        if (!payload || typeof payload !== 'object' || !Array.isArray(entries)) {
-          throw new Error('not a Fuel export');
-        }
+        if (typeof reader.result !== 'string') throw new BackupParseError('invalid');
+        const payload = parseBackup(reader.result, file.size);
+        const entries = payload.entries as unknown[];
         const counts = previewMerge(payload);
         const { panel, close } = openSheet({ label: 'Import a backup', className: 'sheet--confirm' });
         panel.innerHTML = `
@@ -121,8 +129,12 @@ function importData(): void {
           importState(payload);
           toast('Data imported');
         });
-      } catch {
-        toast('That file is not a Fuel export');
+      } catch (error) {
+        toast(
+          error instanceof BackupParseError && error.code === 'too-large'
+            ? 'That backup is larger than 25 MB'
+            : 'That file is not a Fuel export'
+        );
       }
     };
     reader.readAsText(file);
@@ -307,7 +319,7 @@ export function renderSettings(host: HTMLElement): void {
         <div><dt>Storage</dt><dd>${escapeHtml(storageLabel())}</dd></div>
         <div><dt>Storage used</dt><dd id="storage-used">…</dd></div>
         <div><dt>Eviction protection</dt><dd id="storage-persist">…</dd></div>
-        <div><dt>Network requests</dt><dd>0</dd></div>
+        <div><dt>Data sent</dt><dd>0 bytes</dd></div>
       </dl>
       <p class="fine fine--dim">
         Everything is computed on your device. There is no server, no account and no analytics.

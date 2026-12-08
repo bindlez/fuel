@@ -1,19 +1,15 @@
 import './styles.css';
+// Capture the Android install prompt at boot; it can fire before Settings loads.
+import './lib/install';
 import { flush, load, readMirror, requestPersistence } from './lib/db';
 import { todayKey } from './lib/date';
-import { getState, hydrate, subscribe, type Meal } from './lib/store';
+import { getState, hydrate, hydrateMirror, subscribe, type Meal } from './lib/store';
 import { applyTheme } from './lib/theme';
 import { releaseCharts } from './ui/charts';
-import { icon } from './ui/dom';
-import { openFoodSheet } from './ui/sheets/food';
-import { openOnboarding } from './ui/sheets/onboarding';
-import { renderProgress } from './views/progress';
-import { renderPlan } from './views/plan';
-import { renderSettings } from './views/settings';
+import { openFoodSheet, openOnboarding } from './ui/actions';
+import { icon, toast } from './ui/dom';
+import { isTab, preloadRoute, type Tab } from './ui/routes';
 import { renderToday } from './views/today';
-import { renderTrain } from './views/train';
-
-type Tab = 'today' | 'plan' | 'train' | 'progress' | 'settings';
 
 const appRoot = document.getElementById('app');
 if (!appRoot) throw new Error('App root missing');
@@ -26,8 +22,7 @@ let range: 7 | 30 = 7;
 
 function readTab(): Tab {
   const raw = location.hash.replace(/^#\/?/, '');
-  if (raw === 'plan' || raw === 'train' || raw === 'progress' || raw === 'settings') return raw;
-  return 'today';
+  return isTab(raw) ? raw : 'today';
 }
 
 function mealForNow(): Meal {
@@ -40,6 +35,7 @@ function mealForNow(): Meal {
 
 function shellMarkup(): string {
   return `
+    <button class="btn btn--primary skip-link" type="button" data-skip>Skip to content</button>
     <div class="shell">
       <aside class="rail" aria-label="Primary">
         <a class="rail__brand" href="#today">FUEL<span>.</span></a>
@@ -54,10 +50,10 @@ function shellMarkup(): string {
         <p class="rail__foot"><i class="dot"></i> Offline · on device</p>
       </aside>
 
-      <main class="content">
+      <main class="content" id="main" tabindex="-1">
         <div class="topbar">
           <a class="topbar__brand" href="#today">FUEL<span>.</span></a>
-          <span class="pill"><i class="dot"></i> offline</span>
+          <span class="pill"><i class="dot"></i> on device</span>
         </div>
         <div id="view" class="view"></div>
       </main>
@@ -81,39 +77,70 @@ function paintNav(): void {
   });
 }
 
-function renderApp(): void {
+let renderToken = 0;
+let firstViewReady = false;
+
+async function renderApp(): Promise<void> {
   const view = app.querySelector<HTMLElement>('#view');
   if (!view) return;
+  const token = ++renderToken;
+  view.setAttribute('aria-busy', 'true');
   releaseCharts();
+  // Highlight the destination immediately; the view follows once its chunk is
+  // available (already cached after the first visit).
+  paintNav();
   try {
     if (tab === 'today') {
       renderToday(view, viewDate, (next) => {
         viewDate = next;
-        renderApp();
+        void renderApp();
       });
     } else if (tab === 'plan') {
+      const { renderPlan } = await import('./views/plan');
+      if (token !== renderToken) return;
       renderPlan(view, planDate, (next) => {
         planDate = next;
-        renderApp();
+        void renderApp();
       });
     } else if (tab === 'train') {
+      const { renderTrain } = await import('./views/train');
+      if (token !== renderToken) return;
       renderTrain(view);
     } else if (tab === 'progress') {
+      const { renderProgress } = await import('./views/progress');
+      if (token !== renderToken) return;
       renderProgress(view, range, (next) => {
         range = next;
-        renderApp();
+        void renderApp();
       });
     } else {
+      const { renderSettings } = await import('./views/settings');
+      if (token !== renderToken) return;
       renderSettings(view);
     }
   } catch (error) {
+    if (token !== renderToken) return;
     console.error('Render failed', error);
-    view.innerHTML = `<div class="empty">
-      <p class="empty__title">Something went wrong rendering this screen</p>
-      <p class="empty__body">Reload to continue. Your data is saved on this device.</p>
-    </div>`;
+    view.innerHTML = errorMarkup(
+      'Something went wrong rendering this screen',
+      'Fuel could not load this screen. Your data is safe on this device.',
+      true
+    );
+    view.querySelector<HTMLButtonElement>('[data-retry]')?.addEventListener('click', () => {
+      void renderApp();
+    });
+    view.querySelector<HTMLButtonElement>('[data-reload]')?.addEventListener('click', () => {
+      location.reload();
+    });
   }
+  if (token !== renderToken) return;
+  view.removeAttribute('aria-busy');
   paintNav();
+  if (!firstViewReady) {
+    firstViewReady = true;
+    document.getElementById('boot')?.remove();
+    markReady();
+  }
 }
 
 function openLog(): void {
@@ -135,16 +162,31 @@ function markReady(): void {
 function startUi(): void {
   app.innerHTML = shellMarkup();
   document.documentElement.classList.remove('is-locked');
-  renderApp();
+  void renderApp();
 
   document.getElementById('rail-log')?.addEventListener('click', openLog);
 
-  subscribe(renderApp);
+  document.querySelector('[data-skip]')?.addEventListener('click', () => {
+    const main = document.getElementById('main');
+    main?.focus({ preventScroll: true });
+    main?.scrollIntoView({ block: 'start' });
+  });
+
+  for (const link of document.querySelectorAll<HTMLElement>('[data-tab]')) {
+    const next = link.dataset.tab;
+    if (!isTab(next)) continue;
+    for (const event of ['pointerenter', 'pointerdown', 'focus'] as const) {
+      link.addEventListener(event, () => preloadRoute(next), { once: true });
+    }
+  }
+
+  subscribe(() => void renderApp());
 
   window.addEventListener('hashchange', () => {
     tab = readTab();
+    normalizeHash();
     window.scrollTo(0, 0);
-    renderApp();
+    void renderApp();
   });
 
   document.addEventListener('keydown', (event) => {
@@ -164,14 +206,56 @@ function startUi(): void {
   // Best effort: ask the browser not to evict the diary under storage pressure.
   void requestPersistence();
 
-  document.getElementById('boot')?.remove();
-  markReady();
-
   if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     const register = () => {
-      navigator.serviceWorker.register('/sw.js').catch(() => {
-        /* offline caching is a bonus; the app works without it */
-      });
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then((registration) => {
+          let offered = false;
+          let reloading = false;
+          navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (reloading) location.reload();
+          });
+          const offer = (worker: ServiceWorker | null) => {
+            // An update can wait forever in an installed app that is never
+            // closed. Give the user a one-tap handoff instead.
+            if (offered || !worker || !navigator.serviceWorker.controller) return;
+            offered = true;
+            toast('A new version of Fuel is ready.', {
+              label: 'Reload',
+              run: () => {
+                if (reloading) return;
+                reloading = true;
+                worker.postMessage({ type: 'SKIP_WAITING' });
+                // controllerchange normally reloads; keep a bounded fallback.
+                window.setTimeout(() => {
+                  if (reloading) location.reload();
+                }, 800);
+              },
+            });
+          };
+          const watch = (worker: ServiceWorker | null) => {
+            if (!worker) return;
+            worker.addEventListener('statechange', () => {
+              if (worker.state === 'installed') offer(worker);
+            });
+          };
+          if (registration.waiting) offer(registration.waiting);
+          if (registration.installing) watch(registration.installing);
+          registration.addEventListener('updatefound', () => watch(registration.installing));
+          const check = () => {
+            if (document.visibilityState === 'visible') {
+              void registration.update().catch(() => undefined);
+            }
+          };
+          // Catch an update that was already being fetched when this page booted.
+          void registration.update().catch(() => undefined);
+          document.addEventListener('visibilitychange', check);
+          window.addEventListener('online', check);
+        })
+        .catch(() => {
+          /* offline caching is a bonus; the app works without it */
+        });
     };
     // Boot can finish after the load event; register immediately in that case.
     if (document.readyState === 'complete') register();
@@ -179,12 +263,49 @@ function startUi(): void {
   }
 }
 
+function normalizeHash(): void {
+  if (location.hash === `#${tab}`) return;
+  try {
+    history.replaceState(null, '', `#${tab}`);
+  } catch {
+    /* embedded or file:// contexts can refuse history updates */
+  }
+}
+
+function errorMarkup(title: string, body: string, retry: boolean): string {
+  return `<div class="empty" role="alert">
+    <p class="empty__title">${title}</p>
+    <p class="empty__body">${body}</p>
+    ${retry ? '<button class="btn" type="button" data-retry>Try again</button>' : ''}
+    <button class="btn btn--ghost" type="button" data-reload>Reload</button>
+  </div>`;
+}
+
+function paintBootError(error: unknown): void {
+  console.error('Fuel failed to start', error);
+  document.getElementById('boot')?.remove();
+  app.innerHTML = errorMarkup(
+    'Fuel could not start',
+    'Your data is still on this device. Reload to try again.',
+    false
+  );
+  app.querySelector('[data-reload]')?.addEventListener('click', () => location.reload());
+}
+
 async function boot(): Promise<void> {
+  try {
+    await bootApp();
+  } catch (error) {
+    paintBootError(error);
+  }
+}
+
+async function bootApp(): Promise<void> {
   applyTheme();
   const mirror = readMirror();
   if (mirror) {
     // Render from the synchronous mirror first; IndexedDB reconciles just after.
-    hydrate(mirror);
+    hydrateMirror(mirror);
   } else {
     let loaded: unknown = null;
     try {
@@ -196,7 +317,7 @@ async function boot(): Promise<void> {
   }
 
   tab = readTab();
-  if (!location.hash) history.replaceState(null, '', '#today');
+  normalizeHash();
   startUi();
 
   if (mirror) {
@@ -204,7 +325,7 @@ async function boot(): Promise<void> {
       const loaded = await load();
       // The mirror is written synchronously, so it is usually the freshest.
       // If a killed page left IndexedDB newer, replace the view once.
-      if ((loaded?.savedAt ?? 0) > (getState().savedAt ?? 0)) hydrate(loaded);
+      if ((loaded?.savedAt ?? 0) > (getState().savedAt ?? 0)) hydrateMirror(loaded);
     } catch {
       /* the mirror is already on screen */
     }

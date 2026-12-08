@@ -1,6 +1,9 @@
 {
+  "id": "/",
   "name": "Fuel — calories & training",
   "short_name": "Fuel",
+  "lang": "en",
+  "dir": "ltr",
   "description": "Calorie and fitness tracking that opens instantly and works offline.",
   "start_url": "/",
   "scope": "/",

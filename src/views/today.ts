@@ -47,14 +47,17 @@ import {
   workoutsFor,
 } from '../lib/store';
 import { confirmSheet, icon, toast } from '../ui/dom';
-import { openActivitySheet } from '../ui/sheets/activity';
-import { openCoachSetupSheet } from '../ui/sheets/coach';
-import { openFoodSheet } from '../ui/sheets/food';
-import { openNoteSheet } from '../ui/sheets/note';
-import { openPlateSheet } from '../ui/sheets/plate';
-import { openRepeatSheet } from '../ui/sheets/repeat';
-import { openScanSheet } from '../ui/sheets/scan';
-import { openWeightSheet } from '../ui/sheets/weight';
+import {
+  openActivitySheet,
+  openCoachSetupSheet,
+  openFoodSheet,
+  openNoteSheet,
+  openPlateSheet,
+  openRepeatSheet,
+  openScanSheet,
+  openWeightSheet,
+} from '../ui/actions';
+import { preloadRoute } from '../ui/routes';
 import { whatFits } from '../lib/coach/whatFits';
 import { summarizeBlocked } from '../lib/coach/blockedSummary';
 
@@ -282,6 +285,7 @@ export function renderToday(host: HTMLElement, date: string, go: (date: string) 
 
   host.innerHTML = `
     <header class="head head--today">
+      <h1 class="sr-only">Today</h1>
       <div class="datebar">
         <button class="iconbtn" type="button" data-prev aria-label="Previous day">${icon('left')}</button>
         <div class="datebar__mid">
@@ -697,6 +701,7 @@ export function renderToday(host: HTMLElement, date: string, go: (date: string) 
 
   query('[data-add-workout]')?.addEventListener('click', () => openActivitySheet({ date }));
   query('[data-go-train]')?.addEventListener('click', () => {
+    preloadRoute('train');
     location.hash = '#train';
   });
 
