@@ -5,6 +5,31 @@ cache name is derived from the build, so every deploy gets its own cache without
 
 This changelog starts at 2.1.1; earlier tags are available in git history.
 
+## 2.1.4 — 2026-12-08
+
+This release fixes the deployed site loading for returning visitors. No data model changes;
+existing exports and local diaries remain compatible.
+
+### Fixed
+
+- **The hosted app no longer strands returning visitors on a dead build.** The service worker
+  precached the shell at `/index.html`, which the host answers with a 307 to `/`. A redirected
+  response can neither be precached (`Cache.addAll` rejects it, failing the install) nor answer
+  a navigation (the browser fails it with `net::ERR_FAILED`), so anyone who had visited before
+  got the browser's own error page, and the worker could never be replaced. The shell is now
+  cached at `/` and the install fails closed unless it holds a shell the browser can serve.
+- The host worker serves `/index.html` as a plain 200 instead of the 307.
+- Navigations are network-first with the cached shell as the fallback, so a returning visitor
+  always receives the current build rather than being pinned to chunk names a later deploy no
+  longer serves.
+- An offline navigation with no usable shell gets a small branded offline page instead of the
+  browser's network-error screen.
+
+### Changed
+
+- Tests grew to 224 across 16 files, including the redirected-shell and navigation cases.
+- README, the build story and the development guide describe the new caching policy.
+
 ## 2.1.3 — 2026-12-08
 
 ### Changed

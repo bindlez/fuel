@@ -8,8 +8,16 @@ const source = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8')
 
 type Listener = (event: any) => void;
 
+/** Mark a response the way the browser marks one that followed a redirect. */
+function redirected(response: Response): Response {
+  Object.defineProperty(response, 'redirected', { value: true });
+  return response;
+}
+
 class FakeCache {
   readonly entries = new Map<string, Response>();
+
+  constructor(private readonly redirectShell = false) {}
 
   key(input: Request | string): string {
     const raw = typeof input === 'string' ? input : input.url;
@@ -19,7 +27,8 @@ class FakeCache {
   async addAll(inputs: string[]): Promise<void> {
     for (const input of inputs) {
       if (input.includes('missing')) throw new Error('missing asset');
-      this.entries.set(this.key(input), new Response('asset'));
+      const body = new Response('asset');
+      this.entries.set(this.key(input), this.redirectShell && input === '/' ? redirected(body) : body);
     }
   }
 
@@ -42,6 +51,8 @@ interface HarnessOptions {
   manifest?: Record<string, { file?: string; css?: string[] }>;
   offline?: boolean;
   failManifest?: boolean;
+  redirectShell?: boolean;
+  redirectNavigation?: boolean;
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -62,7 +73,7 @@ function harness(options: HarnessOptions = {}) {
     async open(name: string) {
       let store = stores.get(name);
       if (!store) {
-        store = new FakeCache();
+        store = new FakeCache(options.redirectShell);
         stores.set(name, store);
       }
       return store;
@@ -90,7 +101,8 @@ function harness(options: HarnessOptions = {}) {
       return { json: async () => manifest } as Response;
     }
     if (options.offline) throw new TypeError('offline');
-    return new Response('network');
+    const response = new Response('network');
+    return options.redirectNavigation ? redirected(response) : response;
   };
 
   const self = {
@@ -139,13 +151,21 @@ function harness(options: HarnessOptions = {}) {
   return { cacheStorage, stores, deleted, dispatch, skipCalls: () => skipCalls, claimed: () => claimed };
 }
 
+/** A navigation request cannot be built with `new Request`, which refuses mode "navigate". */
+function navigation(url = 'https://fuel.test/') {
+  return { method: 'GET', url, mode: 'navigate' } as Request;
+}
+
 describe('service worker behavior', () => {
   test('first install precaches the shell and core chunks, skipping the scanner', async () => {
     const worker = harness();
     await worker.dispatch('install', {});
     const cache = worker.stores.get('fuel-test-build');
     expect(cache).toBeTruthy();
-    expect(await cache!.match('/index.html')).toBeTruthy();
+    // The shell must live at `/`: `/index.html` redirects on the host, and a
+    // redirected response cannot be precached or answer a navigation.
+    expect(await cache!.match('/')).toBeTruthy();
+    expect(await cache!.match('/index.html')).toBeUndefined();
     expect(await cache!.match('/assets/index.css')).toBeTruthy();
     expect(await cache!.match('/assets/index.js')).toBeTruthy();
     expect(await cache!.match('/assets/barcode-scanner.js')).toBeUndefined();
@@ -155,6 +175,13 @@ describe('service worker behavior', () => {
   test('an install with an unreadable manifest fails closed', async () => {
     const worker = harness({ failManifest: true });
     await expect(worker.dispatch('install', {})).rejects.toThrow('manifest unavailable');
+    expect(worker.deleted).toContain('fuel-test-build');
+    expect(worker.skipCalls()).toBe(0);
+  });
+
+  test('an install refuses a shell the browser would fail', async () => {
+    const worker = harness({ redirectShell: true });
+    await expect(worker.dispatch('install', {})).rejects.toThrow('shell is not a plain 200');
     expect(worker.deleted).toContain('fuel-test-build');
     expect(worker.skipCalls()).toBe(0);
   });
@@ -189,12 +216,44 @@ describe('service worker behavior', () => {
     expect(worker.claimed()).toBe(1);
   });
 
+  test('a navigation is served from the network, not a stale shell', async () => {
+    const worker = harness();
+    await worker.dispatch('install', {});
+    const response = (await worker.dispatch('fetch', { request: navigation() })) as Response;
+    expect(await response.text()).toBe('network');
+  });
+
+  test('an offline navigation falls back to the installed shell', async () => {
+    const online = harness();
+    await online.dispatch('install', {});
+    const worker = harness({ offline: true });
+    worker.stores.set('fuel-test-build', online.stores.get('fuel-test-build')!);
+    const response = (await worker.dispatch('fetch', { request: navigation() })) as Response;
+    expect(await response.text()).toBe('asset');
+  });
+
+  test('a redirected navigation response is never handed to the browser', async () => {
+    const worker = harness({ redirectNavigation: true });
+    await worker.dispatch('install', {});
+    const response = (await worker.dispatch('fetch', { request: navigation() })) as Response;
+    expect(await response.text()).toBe('asset');
+  });
+
+  test('a navigation with no shell and no network gets an offline page, not an error', async () => {
+    const worker = harness({ offline: true });
+    const response = (await worker.dispatch('fetch', { request: navigation() })) as Response;
+    expect(response.status).toBe(200);
+    expect(response.type).not.toBe('error');
+    expect(response.headers.get('content-type')).toContain('text/html');
+    expect(await response.text()).toContain('You are offline');
+  });
+
   test('an uncached offline asset resolves to a network error, not a rejection', async () => {
     const worker = harness({ offline: true });
     await worker.dispatch('install', {});
-    const response = await worker.dispatch('fetch', {
+    const response = (await worker.dispatch('fetch', {
       request: new Request('https://fuel.test/assets/not-cached.js'),
-    });
+    })) as Response;
     expect(response.status).toBe(0);
     expect(response.type).toBe('error');
   });

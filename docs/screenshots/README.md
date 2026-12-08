@@ -34,7 +34,7 @@ the demo badge disappear from the image.
 | `plan-mobile.png` | Plan with two recipes and the full shopping list |
 | `train-mobile.png` | Train with weekly volume and next session |
 | `progress-mobile.png` | Progress with week review and the full weekly change card |
-| `settings-mobile.png` | Settings target and details, version 2.1.3 |
+| `settings-mobile.png` | Settings target and details, captured against the 2.1.3 UI |
 | `food-search-mobile.png` | Food search sheet, `chicken` query |
 | `today-light-mobile.png` | Today, light palette, phone |
 | `today-light-desktop.png` | Today, light palette, desktop rail |

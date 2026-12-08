@@ -34,8 +34,21 @@ function isFileLike(pathname) {
 
 export default {
   async fetch(request, env) {
-    const response = await env.ASSETS.fetch(request);
-    const pathname = new URL(request.url).pathname;
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+
+    // The asset layer answers `/index.html` with a 307 to `/`. Serve the shell
+    // directly instead: a redirected response can neither be precached
+    // (`Cache.addAll` rejects it) nor answer a navigation (the browser fails it
+    // with net::ERR_FAILED), so the redirect is what stranded returning
+    // visitors on an older build.
+    let assetRequest = request;
+    if (pathname === '/index.html') {
+      url.pathname = '/';
+      assetRequest = new Request(url.toString(), request);
+    }
+
+    const response = await env.ASSETS.fetch(assetRequest);
 
     if (isFileLike(pathname) && !pathname.endsWith('.html')) {
       const type = response.headers.get('content-type') ?? '';

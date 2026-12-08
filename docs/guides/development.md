@@ -302,7 +302,8 @@ Run this before publishing a build:
 6. **Routes** — open Today, Plan, Train, Progress and Settings at 320 px and desktop. Check
    dark and light, keyboard focus and no horizontal overflow.
 7. **Offline** — serve `dist/`, let the worker install, stop the server, then reload every
-   route and the food sheet. A deep link must work, not only the last page.
+   route and the food sheet. A deep link (`/#plan`) falls back to the cached shell; the hash
+   still routes after boot.
 8. **Update** — with two tabs open, confirm the update waits for the last tab and that the
    Reload button does not strand the other tab.
 9. **Data** — export JSON, import it into a clean profile, merge a second file and confirm no
@@ -323,9 +324,12 @@ browser and check that it renders, the console is clean and the data paths still
 
 ### Service worker
 
-- In production, the worker serves the shell from cache before the network. A hard reload does
-  not necessarily replace an active worker; use the app's update flow or unregister it in
-  DevTools → Application.
+- In production, a navigation goes to the network first and falls back to the cached shell. A
+  hard reload does not necessarily replace an active worker; use the app's update flow or
+  unregister it in DevTools → Application.
+- If a deployed origin shows the browser's own network-error page while `curl` gets a 200, the
+  installed worker is answering with an unusable cached shell. Unregister it in DevTools →
+  Application → Service Workers and reload; the fix belongs in `public/sw.js`.
 - The cache name is derived from the emitted assets and shell files. If the name is unchanged
   after a code change, the build did not change the relevant files.
 - Vite preview and module imports disagree about `Vary: Origin`; the worker matches same-origin

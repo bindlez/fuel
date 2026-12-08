@@ -29,7 +29,7 @@ No account. No server. No analytics. No spinners. Your diary is local data, not 
 - **Demo:** [fuel-n81xlm-preview.freebuff.site](https://fuel-n81xlm-preview.freebuff.site)
 - **Release:** [fuel-n81xlm.freebuff.site](https://fuel-n81xlm.freebuff.site)
 
-The demo and release currently serve the same **v2.1.3** build. Future source changes still
+The demo and release currently serve the same **v2.1.4** build. Future source changes still
 need an explicit deploy; the working tree is not published automatically.
 
 ## Contents
@@ -364,14 +364,18 @@ optional scanner decoder.
 - **Route and sheet splitting**: Today is the only eager view. Plan, Train, Progress,
   Settings and every sheet are dynamic imports, warmed on pointer/focus intent and cached
   after first use. The startup bundle drops from 315 KB to 158 KB.
-- **Service worker**: repeat launches are served the cached shell before the network. A new
-  build installs its own cache and waits for open pages to close before taking over, so an
-  old page never loses chunks it has not visited yet; a waiting update offers a one-tap
-  Reload. Install reads `asset-manifest.json`
-  and precaches the shell plus every core screen chunk; if that manifest cannot be read the
-  install fails and the previous worker stays live. The optional scanner is excluded. Cache
-  matches ignore `Vary: Origin` — Vite's preview sends it, while a module import sends an
-  Origin header, and without that the offline route would miss its precached chunk.
+- **Service worker**: a navigation goes to the network first and falls back to the cached
+  shell, so a returning visitor can never be pinned to chunk names a later deploy no longer
+  serves. A new build installs its own cache and waits for open pages to close before taking
+  over, so an old page never loses chunks it has not visited yet; a waiting update offers a
+  one-tap Reload. Install reads `asset-manifest.json` and precaches the shell plus every core
+  screen chunk; if that manifest cannot be read the install fails and the previous worker
+  stays live. The shell is cached at `/`, never `/index.html`: the host redirects that path,
+  and a redirected response can neither be precached nor answer a navigation. The optional
+  scanner is excluded, and an offline navigation with no usable shell gets a small offline
+  page instead of the browser's own network-error screen. Cache matches ignore `Vary: Origin`
+  — Vite's preview sends it, while a module import sends an Origin header, and without that
+  the offline route would miss its precached chunk.
 - **Search** is a prepared index with two-character pair buckets. Nothing is fetched and
   the common path never fuzzy-scans; a thin bucket widens, and only a zero-result query gets
   one bounded edit pass plus the synonym map.
@@ -388,7 +392,7 @@ optional scanner decoder.
 npm install
 npm run dev -- --host 127.0.0.1   # http://127.0.0.1:5173
 npm run build                     # type-check, then production build into dist/
-npm test                          # 219 unit tests (Bun test runner)
+npm test                          # 224 unit tests (Bun test runner)
 npm run bench                     # engine benchmark (needs Bun)
 npm run icons                     # regenerate PWA icons
 ```
@@ -402,7 +406,8 @@ registered only in production builds, so development never serves stale assets.
   (the app listens for `beforeinstallprompt`).
 - **iPhone / iPad / Safari** — Share → *Add to Home Screen*.
 
-Once installed it runs full screen, starts from cache and works with no connection.
+Once installed it runs full screen, opens from the cached shell when the network is slow, and
+works with no connection.
 
 ## Guides
 
@@ -553,8 +558,9 @@ Apart from loading the app and, where needed, its local fallback decoder chunk, 
 network requests: no APIs, analytics, fonts or remote scripts. A restrictive
 Content-Security-Policy blocks third-party scripts and inline scripts, including analytics a
 host might inject.
-The service worker serves the installed shell from cache; a new build installs a new
-versioned cache, so open pages keep the chunks they started with. The fallback decoder is a
+The service worker fetches the shell from the network when it can and falls back to the
+installed copy; a new build installs a new versioned cache, so open pages keep the chunks
+they started with. The fallback decoder is a
 bundled local chunk fetched on demand and never uploads camera frames. There is no account.
 Food-coach restrictions, local ingredient tags, weekly review decisions and the
 medical-caution flag stay on this device and are omitted from JSON backups and merges. They
@@ -652,7 +658,7 @@ for the measured numbers.
 - `.github/workflows/ci.yml` runs `npm ci`, the production build and the full test suite on
   every push and pull request.
 - `npm run build` — TypeScript strict type-check plus production build.
-- `npm test` — 219 tests / 1,407 assertions covering date-key arithmetic, target maths, unit
+- `npm test` — 224 tests / 1,418 assertions covering date-key arithmetic, target maths, unit
   round-trips, weight-trend rules and profile-weight restoration, recipe nutrition and
   portions, entry-snapshot scaling, import sanitisation, merge-import conflict rules,
   search ranking, typo and synonym recall, per-meal and rolling-week maths (including
@@ -737,7 +743,9 @@ for the measured numbers.
   sheet still opened from the build-stamped service-worker cache, including deep-link
   reloads at `#plan` and `#settings`. The cache held 22 core files and no barcode decoder;
   startup JS was 158.5 KB and the installed core 434 KB.
-- Release 2.1.3 checks: the production build, the strict type check and all 219 tests pass.
+- Release 2.1.4 checks: the production build, the strict type check and all 224 tests pass.
+  Both deployed origins were loaded in a real browser: the worker installs and activates, its
+  cache holds a plain 200 shell at `/` and no `/index.html`, and Today renders.
   The screenshot pass was made at 390 px and 1280 px in both palettes against the production
   build; it caught and fixed unreadable light-theme insets on the hero, rail, progress tiles
   and form surfaces. The README screenshots are the resulting captures, not mockups.

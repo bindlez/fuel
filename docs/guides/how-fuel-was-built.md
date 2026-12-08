@@ -239,10 +239,20 @@ not interactive; the numbers are printed next to them.
 The worker precaches the shell and every core route chunk, excluding the 454 KB barcode
 decoder. The difficult part is updates:
 
-- a new worker installs its own cache,
+- a new worker installs its own cache and refuses to install at all unless it holds a shell
+  the browser can actually serve,
 - it waits for every open Fuel window to close before taking over,
 - the page offers a one-tap Reload only after the new worker is active,
 - a second tab that is still on old HTML cannot be stranded without its lazy chunks.
+
+Navigations go to the network first and fall back to the cached shell. Serving the shell first
+is how a returning visitor ends up pinned to chunk names a later deploy no longer serves:
+every reload lands on the same dead build, and because the worker is already installed nothing
+replaces it. Two details make the fallback safe. The shell is cached at `/`, never
+`/index.html` — the host answers that path with a 307, and a redirected response can neither be
+precached (`Cache.addAll` refuses it) nor answer a navigation (the browser fails it with
+`net::ERR_FAILED`). And a navigation with no network and no usable shell gets a small offline
+document rather than `Response.error()`, which would surface as the browser's own error page.
 
 The cache match ignores `Vary: Origin`. Vite's preview sends that header, while a module import
 sends an `Origin` header; without ignoring it, an offline route would miss its own precached
@@ -357,7 +367,7 @@ timing.
 
 ## Testing and release
 
-The test suite is **219 tests / 1,407 assertions** across 16 files, using Bun's test runner
+The test suite is **224 tests / 1,418 assertions** across 16 files, using Bun's test runner
 and happy-dom. It covers:
 
 - date arithmetic and local-time keys,
