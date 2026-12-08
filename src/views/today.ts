@@ -156,7 +156,7 @@ export function renderToday(host: HTMLElement, date: string, go: (date: string) 
             <h2 class="card__title">${icon('check', 16)} What fits?</h2>
             <span class="card__meta">coach off</span>
           </div>
-          <p class="coach-card__lead">Set your diet and allergens once. Fuel will suggest a realistic serving that fits the calories left — without guessing about ingredients.</p>
+          <p class="coach-card__lead">Set your diet and allergens once. Fuel will suggest up to three realistic servings that fit the calories left — without guessing about ingredients.</p>
           <button class="btn btn--primary btn--block" type="button" data-coach-setup>Set up food coach</button>
         </section>`;
     } else if (coach.status === 'paused') {

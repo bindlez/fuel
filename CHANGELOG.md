@@ -5,6 +5,18 @@ cache name is derived from the build, so every deploy gets its own cache without
 
 This changelog starts at 2.1.1; earlier tags are available in git history.
 
+## 2.1.3 — 2026-12-08
+
+### Changed
+
+- The first-run coach card now also promises “up to three realistic servings”, matching the
+  active card, setup sheet, Settings and guides.
+- The screenshot tour is recropped at complete card boundaries: Plan includes its shopping
+  list, Progress includes the full weekly change, and Today no longer clips the next card.
+- README wording now describes the light theme as a token set with explicit surface overrides
+  and limits the network claim to third-party traffic; the user guide's coach bullets agree
+  with their plural subject.
+
 ## 2.1.2 — 2026-12-08
 
 A documentation and visual-polish release. No data model changes; existing exports and

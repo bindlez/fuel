@@ -29,7 +29,7 @@ No account. No server. No analytics. No spinners. Your diary is local data, not 
 - **Demo:** [fuel-n81xlm-preview.freebuff.site](https://fuel-n81xlm-preview.freebuff.site)
 - **Release:** [fuel-n81xlm.freebuff.site](https://fuel-n81xlm.freebuff.site)
 
-The demo and release currently serve the same **v2.1.2** build. Future source changes still
+The demo and release currently serve the same **v2.1.3** build. Future source changes still
 need an explicit deploy; the working tree is not published automatically.
 
 ## Contents
@@ -136,9 +136,11 @@ need an explicit deploy; the working tree is not published automatically.
 
 The captures below come from a production build in a real Chromium browser, with a seeded
 demo week. They are not mockups: same markup, same app CSS, same local database. The dark and
-light palettes are the same app, one token swap apart. A capture-only 48 px safety strip and
-hidden scrollbars were cropped out; the [capture notes](docs/screenshots/README.md) document
-the viewports, data and crop.
+light palettes are the same app; light uses its own token set plus explicit surface overrides,
+not a separate build. A capture-only 48 px safety strip, hidden scrollbars and, on some tall
+pages, the fixed tab bar were left out; tall pages were stitched at known page offsets and
+cropped at card boundaries. The [capture notes](docs/screenshots/README.md) document the
+viewports, stitching, data and crop.
 
 <table>
   <tr>
@@ -146,14 +148,14 @@ the viewports, data and crop.
     <td align="center" width="50%"><img src="docs/screenshots/train-mobile.png" alt="Fuel Train on a phone: weekly volume and next session" width="100%"><br><sub><b>Train</b> — volume, next session, rest</sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/progress-mobile.png" alt="Fuel Progress on a phone: weekly review and insights" width="100%"><br><sub><b>Progress</b> — review and one change</sub></td>
-    <td align="center" width="50%"><img src="docs/screenshots/settings-mobile.png" alt="Fuel Settings on a phone: calculated daily targets" width="100%"><br><sub><b>Settings</b> — targets you can inspect</sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/progress-mobile.png" alt="Fuel Progress on a phone: weekly review and one change" width="100%"><br><sub><b>Progress</b> — review and one change</sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/settings-mobile.png" alt="Fuel Settings on a phone: calculated daily target and profile details" width="100%"><br><sub><b>Settings</b> — targets you can inspect</sub></td>
   </tr>
 </table>
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/plan-mobile.png" alt="Fuel Plan on a phone: a week strip and planned recipes" width="100%"><br><sub><b>Plan</b> — week strip and planned recipes</sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/plan-mobile.png" alt="Fuel Plan on a phone: a week strip, planned recipes and the shopping list" width="100%"><br><sub><b>Plan</b> — week strip, recipes, shopping list</sub></td>
     <td align="center" width="50%"><img src="docs/screenshots/food-search-mobile.png" alt="Food search sheet with chicken results" width="100%"><br><sub><b>Food search</b> — 448 local foods, typo-tolerant</sub></td>
   </tr>
   <tr>
@@ -347,7 +349,9 @@ less storage; the compressed first load is about **65 KB**, plus **117 KB** only
 camera scan in a browser without BarcodeDetector.
 
 That is a real difference in kind, not a benchmark trick: there is no framework runtime, no
-image assets in the interface and no network work at all.
+image assets in the interface and no third-party API or product-catalog traffic. The only
+network work is loading the app, checking for an updated service-worker build, and the
+optional scanner decoder.
 
 ## Stack
 
@@ -733,7 +737,7 @@ for the measured numbers.
   sheet still opened from the build-stamped service-worker cache, including deep-link
   reloads at `#plan` and `#settings`. The cache held 22 core files and no barcode decoder;
   startup JS was 158.5 KB and the installed core 434 KB.
-- Release 2.1.2 checks: the production build, the strict type check and all 219 tests pass.
+- Release 2.1.3 checks: the production build, the strict type check and all 219 tests pass.
   The screenshot pass was made at 390 px and 1280 px in both palettes against the production
   build; it caught and fixed unreadable light-theme insets on the hero, rail, progress tiles
   and form surfaces. The README screenshots are the resulting captures, not mockups.

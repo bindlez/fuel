@@ -414,9 +414,9 @@ blocks suggestions rather than trying to work around a condition.
 
 **What fits?** then offers up to three realistic servings that:
 
-- fits the remaining calorie budget for the current meal,
-- passes every active diet and allergen rule,
-- comes from a food or recipe whose ingredients are complete and confirmed.
+- fit the remaining calorie budget for the current meal,
+- pass every active diet and allergen rule,
+- come from a food or recipe whose ingredients are complete and confirmed.
 
 The rules are fail-closed. Unknown ingredients, “may contain” labels, unchecked imported
 recipes and plates built from them never become suggestions. Legacy recipes can be audited
