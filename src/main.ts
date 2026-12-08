@@ -204,9 +204,13 @@ function startUi(): void {
   if (!getState().onboarded) openOnboarding();
 
   // Best effort: ask the browser not to evict the diary under storage pressure.
-  void requestPersistence();
+  // Deferred, because requesting persistence at boot queues it ahead of the
+  // service-worker install and can stall the offline precache for tens of
+  // seconds. Settings also asks when it needs the answer.
+  window.setTimeout(() => void requestPersistence(), 2_000);
 
   if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+    let reported = false;
     const register = () => {
       navigator.serviceWorker
         .register('/sw.js')
@@ -294,8 +298,13 @@ function startUi(): void {
           document.addEventListener('visibilitychange', check);
           window.addEventListener('online', check);
         })
-        .catch(() => {
-          /* offline caching is a bonus; the app works without it */
+        .catch((error: unknown) => {
+          // Offline caching is a bonus; the app still works without it. But a
+          // failed install that nobody could see is how an earlier release left
+          // returning visitors on a dead build, so say it once, in the console.
+          if (reported) return;
+          reported = true;
+          console.warn('Fuel could not install its offline cache', error);
         });
     };
     // Boot can finish after the load event; register immediately in that case.

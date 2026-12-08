@@ -344,9 +344,9 @@ Store listings and install analyzers, December 2026:
 
 The whole app — HTML, CSS, JS, five icons, manifest and service worker — is smaller than a
 single screenshot from either rival. The **installed offline core is 434 KB, 47% of the
-build**: every screen works offline, while the 454 KB barcode decoder is left out until the
-first camera scan. Against MyFitnessPal's installed size the whole build is roughly **333×**
-less storage; the compressed first load is about **65 KB**, plus **117 KB** only on the first
+build**: every screen works offline once the cache has installed, while the 454 KB barcode
+decoder is left out until the first camera scan. Against MyFitnessPal's installed size the
+whole build is roughly **333×** less storage; the compressed first load is about **65 KB**, plus **117 KB** only on the first
 camera scan in a browser without BarcodeDetector.
 
 That is a real difference in kind, not a benchmark trick: there is no framework runtime, no
@@ -621,9 +621,12 @@ first-run sheet asks for the numbers needed to calculate a target, and that is i
 import it on another; the merge import adds new records and keeps the newest copy of a
 conflict without duplicating ids. Cloud sync is deliberately out of scope.
 
-**Does it work offline?** After the first successful load, yes. The installed shell and
-every core screen are cached; the barcode decoder is fetched only when you first open the
-scanner. A brand-new device with no connection cannot load the app until it has visited once.
+**Does it work offline?** Once the offline cache has installed, yes. Navigations normally come
+from the network, so an online launch always gets the current build; with no connection the
+cached shell and every core screen are served instead. The barcode decoder is fetched only
+when you first open the scanner, so the first scan needs a connection (or a browser with the
+native `BarcodeDetector`). A brand-new device with no connection cannot load the app until it
+has visited once.
 
 **Where is my data?** In this browser's IndexedDB, with a synchronous `localStorage` mirror
 for warm starts and crash recovery. Clearing site data deletes it. Use **Settings → Export

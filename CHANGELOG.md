@@ -24,6 +24,10 @@ existing exports and local diaries remain compatible.
   longer serves.
 - An offline navigation with no usable shell gets a small branded offline page instead of the
   browser's network-error screen.
+- A service worker that fails to register is now reported in the console once, instead of
+  failing silently.
+- The storage-persistence request no longer runs at boot ahead of the offline install, where
+  it could delay the precache by tens of seconds.
 
 ### Changed
 
