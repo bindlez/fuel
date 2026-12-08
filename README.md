@@ -13,8 +13,8 @@ No account. No server. No analytics. No spinners.
 - **Demo:** [fuel-n81xlm-preview.freebuff.site](https://fuel-n81xlm-preview.freebuff.site)
 - **Release:** [fuel-n81xlm.freebuff.site](https://fuel-n81xlm.freebuff.site)
 
-The live demo follows the last deployed build and can lag this working tree. The current
-production build passes locally; deploying it is a separate, explicit step.
+The demo and release currently serve the same **v2.1.1** build. Future source changes still
+need an explicit deploy; the working tree is not published automatically.
 
 ## What it does
 
@@ -217,7 +217,7 @@ image assets in the interface and no network work at all.
 npm install
 npm run dev -- --host 127.0.0.1   # http://127.0.0.1:5173
 npm run build                     # type-check, then production build into dist/
-npm test                          # 217 unit tests (Bun test runner)
+npm test                          # 219 unit tests (Bun test runner)
 npm run bench                     # engine benchmark (needs Bun)
 npm run icons                     # regenerate PWA icons
 ```
@@ -427,7 +427,7 @@ or the data model. That work is intentionally absent.
 - `.github/workflows/ci.yml` runs `npm ci`, the production build and the full test suite on
   every push and pull request.
 - `npm run build` — TypeScript strict type-check plus production build.
-- `npm test` — 217 tests / 1,396 assertions covering date-key arithmetic, target maths, unit
+- `npm test` — 219 tests / 1,407 assertions covering date-key arithmetic, target maths, unit
   round-trips, weight-trend rules and profile-weight restoration, recipe nutrition and
   portions, entry-snapshot scaling, import sanitisation, merge-import conflict rules,
   search ranking, typo and synonym recall, per-meal and rolling-week maths (including

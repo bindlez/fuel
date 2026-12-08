@@ -7,12 +7,44 @@ const SECURITY_HEADERS = {
 
 const NO_CACHE = new Set(['/', '/index.html', '/sw.js']);
 
+function notFound() {
+  return new Response('Not found', {
+    status: 404,
+    headers: {
+      ...SECURITY_HEADERS,
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'no-store',
+    },
+  });
+}
+
+/**
+ * Sites serves the SPA shell for unknown paths. That is right for client
+ * routes, but wrong for a missing hashed chunk: a 200 HTML response makes a
+ * lazy import fail with a MIME error and makes cache.addAll accept a failed
+ * asset. Treat file-like paths as files, never as SPA routes.
+ */
+function isFileLike(pathname) {
+  return (
+    pathname.startsWith('/assets/') ||
+    pathname.startsWith('/icons/') ||
+    /\.[a-z0-9]+$/i.test(pathname)
+  );
+}
+
 export default {
   async fetch(request, env) {
     const response = await env.ASSETS.fetch(request);
+    const pathname = new URL(request.url).pathname;
+
+    if (isFileLike(pathname) && !pathname.endsWith('.html')) {
+      const type = response.headers.get('content-type') ?? '';
+      if (type.toLowerCase().includes('text/html')) return notFound();
+    }
+
     const headers = new Headers(response.headers);
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value);
-    if (NO_CACHE.has(new URL(request.url).pathname)) {
+    if (NO_CACHE.has(pathname)) {
       headers.set('cache-control', 'no-cache, must-revalidate');
     }
     return new Response(response.body, {
