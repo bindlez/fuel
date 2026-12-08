@@ -253,8 +253,9 @@ so, and the benchmark says so too.
 - **Snapshots versus references.** A logged entry stores the nutrition it had at the time;
   a recipe stores ingredients and derives nutrition on read. Both choices protect history,
   but they solve different problems.
-- **Offline updates.** Cache the shell, never overwrite it with a newer index, and never let
-  a new worker take over while another tab still needs the old chunks.
+- **Offline updates.** Serve navigations from the network and keep the cached shell as the
+  fallback, so nobody is pinned to a build the server has replaced; never let a new worker
+  take over while another tab still needs the old chunks.
 - **Search that stays fast as the table grows.** The index must cover mid-word matches and
   abbreviations without scanning every food on the common path.
 - **A light theme that is actually light.** The first pass left several dark insets under
@@ -742,7 +743,11 @@ for the measured numbers.
 - Offline and size checks: after stopping the preview server, all five routes and the food
   sheet still opened from the build-stamped service-worker cache, including deep-link
   reloads at `#plan` and `#settings`. The cache held 22 core files and no barcode decoder;
-  startup JS was 158.5 KB and the installed core 434 KB.
+  startup JS was 158.5 KB and the installed core 434 KB (22 files, 434,399 bytes, measured in
+  the browser against the 2.1.4 build).
+- Offline reload was exercised by stopping the server on a local `dist/` preview and by the
+  service-worker tests; the hosted origins were not taken offline, so the live offline page
+  is covered only by those checks.
 - Release 2.1.4 checks: the production build, the strict type check and all 224 tests pass.
   Both deployed origins were loaded in a real browser: the worker installs and activates, its
   cache holds a plain 200 shell at `/` and no `/index.html`, and Today renders.
