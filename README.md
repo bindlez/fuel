@@ -29,8 +29,8 @@ No account. No server. No analytics. No spinners. Your diary is local data, not 
 - **Demo:** [fuel-n81xlm-preview.freebuff.site](https://fuel-n81xlm-preview.freebuff.site)
 - **Release:** [fuel-n81xlm.freebuff.site](https://fuel-n81xlm.freebuff.site)
 
-The demo and release currently serve the **v2.1.4** build. The **v2.2.0** source in this
-tree still needs an explicit deploy; the working tree is not published automatically.
+The demo and release serve the **v2.2.0** build. The working tree is not published
+automatically; a release is deployed from `dist/`.
 
 ## Contents
 
@@ -776,10 +776,11 @@ for the measured numbers.
 - Offline reload was exercised by stopping the server on a local `dist/` preview and by the
   service-worker tests; the hosted origins were not taken offline, so the live offline page
   is covered only by those checks.
-- Release 2.2.0 source checks: the production build and the strict type check pass locally,
+- Release 2.2.0 live checks: the production build and the strict type check pass locally,
   and all 279 tests pass. The 22 files the offline app reads now total 467 KB (467,234
-  bytes); startup JS is 161.8 KB. The live origins were not redeployed for 2.2.0, so the 2.1.4
-  browser checks below remain the record for the hosted build.
+  bytes); startup JS is 161.8 KB. Both deployed origins serve 2.2.0; the live Settings page
+  shows v2.2.0, the Train routines card opens and the Progress routine check-in shows the
+  latest sets and changes. The host's Cloudflare beacon is blocked by the app's CSP.
 - Release 2.1.4 browser checks: both deployed origins were loaded in a real browser; the
   worker installs and activates, its cache holds a plain 200 shell at `/` and no
   `/index.html`, and Today renders. The screenshot pass was made at 390 px and 1280 px in
