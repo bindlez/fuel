@@ -143,10 +143,24 @@ and scales every ingredient in the week; logging a planned day appends the meals
 
 Cardio and strength share the same daily training credit. Cardio is a MET calculation.
 Strength is a session builder with a 26-exercise library, sets, reps and load, volume,
-personal bests, repeat-last and a rest countdown that survives tab changes.
+personal bests, repeat-last and a rest countdown that survives tab changes. A finished
+session can become a named routine: the routine owns a copy of the exercises and target
+loads, so editing or deleting the session never rewrites it. Starting a routine opens the
+same builder, which keeps one code path for validation, burn calculation and save.
 
 The rest timer was a small lesson in state ownership: a countdown that lives only in a DOM
 interval breaks when the tab is hidden. It stores its end timestamp and recomputes on return.
+
+The plate panel is pure arithmetic with a deliberate floor: it rounds down to plates that
+exist and reports the shortfall instead of inventing a weight the rack cannot load. The
+warm-up ramp reuses that same function, so a 40% step and the working set can never
+disagree about what is loadable. Volume by muscle maps each logged set once to the
+exercise’s primary group; a name fallback keeps imported or legacy sessions out of
+“Other” when the id is missing.
+
+Tracker import is a parser, not a sync. It reads the file on the device, accepts the column
+shapes the big exporters use, previews the result and then writes snapshot meals. There is
+no food matching and no catalog request: the imported row keeps the numbers the file had.
 
 ### Phase 6 — the coach
 
@@ -198,7 +212,7 @@ There is no component runtime to download and no hydration step.
 
 Today stays eager. Plan, Train, Progress, Settings and every sheet are dynamic imports,
 warmed on pointer/focus intent and cached after first use. This cut startup JavaScript from
-315 KB to 158 KB. The first screen also got 41% fewer raw bytes.
+315 KB to 162 KB. The first screen also got 40% fewer raw bytes.
 
 The split was not free: the total build grew slightly from chunk overhead, and the installed
 core did not halve. The README says that plainly because the honest result is more useful than
@@ -288,13 +302,13 @@ means it.
 
 ### What improved
 
-- Startup JavaScript: **315 KB → 158 KB** (92 KB → 52 KB gzip).
-- First-screen JS + CSS: **381 KB → 226 KB** (105 KB → 65 KB gzip).
+- Startup JavaScript: **315 KB → 162 KB** (92 KB → 52 KB gzip).
+- First-screen JS + CSS: **381 KB → 231 KB** (105 KB → 65 KB gzip).
 - Search: **0.010 ms** on 448 foods, **0.14 ms** on a synthetic 10,000-food index.
 - Recipe nutrition: **0.0002 ms** for three ingredients.
-- Installed offline core: **434 KB**, including every core screen.
-- Whole production build: **923 KB**.
-- CSS: **68.0 KB** before compression, **12.8 KB** gzip.
+- Installed offline core: **467 KB**, including every core screen.
+- Whole production build: **959 KB**.
+- CSS: **69.1 KB** before compression, **12.9 KB** gzip.
 
 The barcode decoder is 454 KB (117 KB gzip) and stays out of the install until the first
 camera scan. That is why the installed core is smaller than the whole build, and why the
@@ -367,7 +381,7 @@ timing.
 
 ## Testing and release
 
-The test suite is **224 tests / 1,418 assertions** across 16 files, using Bun's test runner
+The test suite is **279 tests / 1,675 assertions** across 21 files, using Bun's test runner
 and happy-dom. It covers:
 
 - date arithmetic and local-time keys,
@@ -380,6 +394,8 @@ and happy-dom. It covers:
 - barcode validation and scanner failure paths,
 - plan/shopping-list maths and dangling plans,
 - strength volume, personal bests and rest maths,
+- routines, plate rounding, warm-up ramps, routine check-ins and weekly sets by muscle,
+- tracker CSV parsing and idempotent re-import,
 - coach coverage, safety, fail-closed rules and weekly review,
 - service-worker cache naming, built output and Sites headers.
 

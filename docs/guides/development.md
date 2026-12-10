@@ -237,11 +237,11 @@ The current measured numbers are:
 
 | Item | Current |
 | --- | --- |
-| Startup JS | 158.5 KB (51.8 KB gzip) |
-| CSS | 68.0 KB (12.8 KB gzip) |
-| First-screen JS + CSS | 226 KB (65 KB gzip) |
-| Installed offline core | 434 KB |
-| Whole build | 923 KB |
+| Startup JS | 161.8 KB (52.5 KB gzip) |
+| CSS | 69.1 KB (12.9 KB gzip) |
+| First-screen JS + CSS | 231 KB (65 KB gzip) |
+| Installed offline core | 467 KB |
+| Whole build | 959 KB |
 | Lazy barcode decoder | 454 KB (117 KB gzip), not installed |
 
 Treat these as a budget, not a target to fill. A change that adds a dependency to the eager

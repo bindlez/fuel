@@ -27,6 +27,7 @@ import { confirmSheet, icon, openSheet, toast } from '../ui/dom';
 import { readTheme, setTheme, type ThemePreference } from '../lib/theme';
 import { mountProfileForm, targetsMarkup } from '../ui/profile-form';
 import { openFoodsSheet } from '../ui/sheets/foods';
+import { openCsvImportSheet } from '../ui/sheets/import';
 import { openCoachSetupSheet } from '../ui/sheets/coach';
 import { ALLERGEN_LABEL, DIET_LABEL } from '../lib/coach/types';
 import { APP_VERSION } from '../lib/version';
@@ -287,13 +288,15 @@ export function renderSettings(host: HTMLElement): void {
         <button class="btn btn--ghost" type="button" id="export">${icon('download', 16)} Export JSON</button>
         <button class="btn btn--ghost" type="button" id="export-csv">${icon('download', 16)} Export CSV</button>
         <button class="btn btn--ghost" type="button" id="import">${icon('upload', 16)} Import backup</button>
+        <button class="btn btn--ghost" type="button" id="import-csv-tracker">${icon('upload', 16)} Import tracker CSV</button>
         <button class="btn btn--ghost" type="button" id="sample">Load sample day</button>
         <button class="btn btn--ghost btn--danger-text" type="button" id="erase">${icon('trash', 16)} Erase entries</button>
       </div>
       <p class="fine ${state.lastExportAt ? '' : 'fine--warn'}">${escapeHtml(backup)}</p>
       <p class="fine fine--dim">
         No account exists, so this file is your backup and your portability. Import it on any
-        device to pick up where you left off.
+        device to pick up where you left off. A MyFitnessPal or Cronometer diary CSV also
+        imports as meal entries, read on this device only.
       </p>
     </section>
 
@@ -368,6 +371,9 @@ export function renderSettings(host: HTMLElement): void {
     toast('CSV exported');
   });
   host.querySelector('#import')?.addEventListener('click', importData);
+  host.querySelector('#import-csv-tracker')?.addEventListener('click', () => {
+    openCsvImportSheet({ onImported: () => renderSettings(host) });
+  });
   host.querySelector('#manage-foods')?.addEventListener('click', openFoodsSheet);
   host.querySelector('[data-coach-setup]')?.addEventListener('click', openCoachSetupSheet);
 

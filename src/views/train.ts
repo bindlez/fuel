@@ -1,4 +1,4 @@
-import { addDays, dayLabel, monthDay, todayKey } from '../lib/date';
+import { addDays, dayLabel, monthDay, toKey, todayKey } from '../lib/date';
 import {
   epley1RM,
   personalBests,
@@ -8,14 +8,21 @@ import {
 import { lastRestSeconds, readRest, restClock, restRemaining, startRest, stopRest } from '../lib/rest';
 import { escapeHtml, kcal as fmtKcal, kg as fmtKg } from '../lib/format';
 import {
+  addStrengthTemplate,
   addWorkout,
   getState,
   lastStrengthSession,
   removeStrengthSession,
+  removeStrengthTemplate,
   removeWorkout,
+  renameStrengthTemplate,
   strengthSorted,
+  strengthTemplateById,
+  strengthTemplates,
+  type StrengthSession,
+  type StrengthTemplate,
 } from '../lib/store';
-import { confirmSheet, icon, toast } from '../ui/dom';
+import { confirmSheet, icon, must, openSheet, toast } from '../ui/dom';
 import { openActivitySheet } from '../ui/sheets/activity';
 import { openStrengthSheet } from '../ui/sheets/strength';
 
@@ -25,6 +32,98 @@ function setLabel(count: number): string {
 
 function exerciseLabel(count: number): string {
   return `${count} ${count === 1 ? 'exercise' : 'exercises'}`;
+}
+
+function templateSets(exercises: StrengthSession['exercises']): number {
+  return exercises.reduce((sum, exercise) => sum + exercise.sets.length, 0);
+}
+
+/** Small sheet that names a finished session and saves it as a routine. */
+function openRoutineSheet(session: StrengthSession): void {
+  const { panel, close } = openSheet({ label: 'Save routine' });
+  panel.innerHTML = `
+    <header class="sheet__head">
+      <div class="sheet__headtext">
+        <h2 class="sheet__title">Save routine</h2>
+        <p class="sheet__sub">${escapeHtml(session.name)} · ${exerciseLabel(session.exercises.length)} · ${setLabel(templateSets(session.exercises))}</p>
+      </div>
+      <button class="iconbtn" type="button" data-close aria-label="Close">${icon('close')}</button>
+    </header>
+    <div class="sheet__body">
+      <label class="field field--wide">
+        <span class="field__label">Routine name</span>
+        <input class="field__input field__input--text" id="routine-name" type="text" maxlength="80" value="${escapeHtml(session.name)}" />
+      </label>
+      <p class="fine fine--dim">The loads in this session become starting targets. Starting the routine copies them into a new workout, so this session and the routine stay separate.</p>
+    </div>
+    <footer class="sheet__foot">
+      <button class="btn btn--primary btn--block" type="button" id="save-routine">Save routine</button>
+    </footer>`;
+  const input = must<HTMLInputElement>(panel, '#routine-name');
+  const save = (): void => {
+    const name = input.value.trim();
+    if (!name) {
+      toast('Give the routine a name');
+      input.focus();
+      return;
+    }
+    const created = addStrengthTemplate({ name, exercises: session.exercises });
+    if (!created) {
+      toast('This workout has no sets to save');
+      return;
+    }
+    toast(`Routine saved · ${created.name}`);
+    close();
+  };
+  panel.querySelector('[data-close]')?.addEventListener('click', close);
+  panel.querySelector('#save-routine')?.addEventListener('click', save);
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    save();
+  });
+  input.select();
+}
+
+/** Rename a saved routine without opening the whole strength builder. */
+function openRenameRoutineSheet(routine: StrengthTemplate): void {
+  const { panel, close } = openSheet({ label: 'Rename routine' });
+  panel.innerHTML = `
+    <header class="sheet__head">
+      <div class="sheet__headtext">
+        <h2 class="sheet__title">Rename routine</h2>
+        <p class="sheet__sub">${exerciseLabel(routine.exercises.length)} · ${setLabel(templateSets(routine.exercises))}</p>
+      </div>
+      <button class="iconbtn" type="button" data-close aria-label="Close">${icon('close')}</button>
+    </header>
+    <div class="sheet__body">
+      <label class="field field--wide">
+        <span class="field__label">Routine name</span>
+        <input class="field__input field__input--text" id="rename-routine" type="text" maxlength="80" value="${escapeHtml(routine.name)}" />
+      </label>
+      <p class="fine fine--dim">The exercises and target loads stay the same.</p>
+    </div>
+    <footer class="sheet__foot">
+      <button class="btn btn--primary btn--block" type="button" id="rename-save">Save name</button>
+    </footer>`;
+  const input = must<HTMLInputElement>(panel, '#rename-routine');
+  const save = (): void => {
+    if (!renameStrengthTemplate(routine.id, input.value)) {
+      toast('Give the routine a name');
+      input.focus();
+      return;
+    }
+    close();
+    toast('Routine renamed');
+  };
+  panel.querySelector('[data-close]')?.addEventListener('click', close);
+  panel.querySelector('#rename-save')?.addEventListener('click', save);
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    save();
+  });
+  input.select();
 }
 
 let showAllSessions = false;
@@ -50,6 +149,7 @@ export function renderTrain(host: HTMLElement): void {
   const allBests = personalBests(sessions);
   const bests = allBests.slice(0, 5);
   const last = lastStrengthSession();
+  const routines = strengthTemplates();
   const recent = showAllSessions ? sessions : sessions.slice(0, 5);
   const rest = readRest();
   const restLeft = rest ? restRemaining(rest) : 0;
@@ -73,7 +173,7 @@ export function renderTrain(host: HTMLElement): void {
       !sessions.length && !workouts.length
         ? `<div class="notice">
              <p class="notice__title">Strength, recorded properly.</p>
-             <p class="notice__body">Log sets, reps and load. Fuel keeps the volume, recent sessions and personal bests — no routine spreadsheet needed.</p>
+             <p class="notice__body">Log sets, reps and load. Fuel keeps the volume, recent sessions and personal bests. Save a session as a routine when you want to run it again.</p>
              <div class="row row--wrap">
                <button class="btn btn--primary" type="button" data-start-strength>${icon('plus', 16)} Start a workout</button>
                <button class="btn btn--ghost" type="button" data-add-cardio>${icon('activity', 16)} Log cardio</button>
@@ -90,9 +190,42 @@ export function renderTrain(host: HTMLElement): void {
                  <span class="card__kicker">Next session</span>
                  <h2 class="repeat-line__name">${escapeHtml(last.name)}</h2>
                  <p class="fine">${setLabel(sessionSets(last))} · ${fmtKcal(sessionVolume(last))} kg volume · ${exerciseLabel(last.exercises.length)}</p>
+                 <button class="linkbtn" type="button" data-save-routine="${escapeHtml(last.id)}" aria-label="Save ${escapeHtml(last.name)} as a routine">Save as routine</button>
                </div>
                <button class="btn btn--ghost" type="button" data-repeat>${icon('copy', 16)} Repeat</button>
              </div>
+           </section>`
+        : ''
+    }
+
+    ${
+      routines.length || sessions.length
+        ? `<section class="card" aria-label="Saved routines">
+             <div class="card__head">
+               <h2 class="card__title">${icon('copy', 16)} Routines</h2>
+               <span class="card__meta">${routines.length ? `${routines.length} saved` : 'none saved'}</span>
+             </div>
+             ${
+               routines.length
+                 ? `<ul class="session-list">${routines
+                     .map(
+                       (routine) => `
+                       <li class="session">
+                         <div class="session__main">
+                           <div class="session__top">
+                             <span class="session__name">${escapeHtml(routine.name)}</span>
+                             <span class="session__date">${routine.at ? escapeHtml(dayLabel(toKey(new Date(routine.at)))) : 'not used yet'}</span>
+                           </div>
+                           <p class="session__stats">${exerciseLabel(routine.exercises.length)} · ${setLabel(templateSets(routine.exercises))}</p>
+                           <button class="linkbtn" type="button" data-rename-routine="${escapeHtml(routine.id)}" aria-label="Rename ${escapeHtml(routine.name)}">Rename</button>
+                         </div>
+                         <button class="btn btn--ghost btn--sm" type="button" data-start-routine="${escapeHtml(routine.id)}" aria-label="Start ${escapeHtml(routine.name)}">Start</button>
+                         <button class="iconbtn iconbtn--danger iconbtn--sm" type="button" data-del-routine="${escapeHtml(routine.id)}" aria-label="Delete ${escapeHtml(routine.name)}">${icon('trash', 15)}</button>
+                       </li>`
+                     )
+                     .join('')}</ul>`
+                 : `<div class="empty empty--tight"><p class="empty__body">Save a workout as a routine, then start it again in one tap. The loads you used come with it.</p></div>`
+             }
            </section>`
         : ''
     }
@@ -132,6 +265,7 @@ export function renderTrain(host: HTMLElement): void {
                     </div>
                     <p class="session__meta">${session.exercises.map((exercise) => escapeHtml(exercise.name)).join(' · ')}</p>
                     <p class="session__stats">${setLabel(sessionSets(session))} · ${fmtKcal(sessionVolume(session))} kg · ${session.minutes} min · ${fmtKcal(session.kcal)} kcal</p>
+                    <button class="linkbtn" type="button" data-save-routine="${escapeHtml(session.id)}" aria-label="Save ${escapeHtml(session.name)} as a routine">Save as routine</button>
                   </div>
                   <button class="iconbtn iconbtn--danger iconbtn--sm" type="button" data-del-session="${escapeHtml(session.id)}" aria-label="Delete ${escapeHtml(session.name)}">${icon('trash', 15)}</button>
                 </li>`
@@ -227,6 +361,54 @@ export function renderTrain(host: HTMLElement): void {
   });
   host.querySelector('[data-repeat]')?.addEventListener('click', () => {
     if (last) openStrengthSheet({ from: last });
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-save-routine]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const session = sessions.find((item) => item.id === button.dataset.saveRoutine);
+      if (session) openRoutineSheet(session);
+    });
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-start-routine]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const routine = strengthTemplateById(button.dataset.startRoutine ?? '');
+      if (!routine) return;
+      // The used date moves only when the new session is saved, not on a tap.
+      openStrengthSheet({ date: today, template: routine });
+    });
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-rename-routine]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const routine = strengthTemplateById(button.dataset.renameRoutine ?? '');
+      if (routine) openRenameRoutineSheet(routine);
+    });
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-del-routine]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const routine = strengthTemplateById(button.dataset.delRoutine ?? '');
+      if (!routine) return;
+      const ok = await confirmSheet({
+        title: 'Delete this routine?',
+        body: `${escapeHtml(routine.name)} will be removed. Workouts you logged from it stay in your history.`,
+        confirm: 'Delete routine',
+        danger: true,
+      });
+      if (!ok) return;
+      const snapshot = {
+        name: routine.name,
+        exercises: routine.exercises.map((exercise) => ({
+          ...exercise,
+          sets: exercise.sets.map((set) => ({ ...set })),
+        })),
+      };
+      removeStrengthTemplate(routine.id);
+      toast('Routine removed', {
+        label: 'Undo',
+        run: () => {
+          addStrengthTemplate(snapshot);
+          toast('Routine restored');
+        },
+      });
+    });
   });
   host.querySelectorAll<HTMLButtonElement>('[data-add-cardio]').forEach((button) => {
     button.addEventListener('click', () => openActivitySheet({ date: today }));

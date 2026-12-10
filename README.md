@@ -29,8 +29,8 @@ No account. No server. No analytics. No spinners. Your diary is local data, not 
 - **Demo:** [fuel-n81xlm-preview.freebuff.site](https://fuel-n81xlm-preview.freebuff.site)
 - **Release:** [fuel-n81xlm.freebuff.site](https://fuel-n81xlm.freebuff.site)
 
-The demo and release currently serve the same **v2.1.4** build. Future source changes still
-need an explicit deploy; the working tree is not published automatically.
+The demo and release currently serve the **v2.1.4** build. The **v2.2.0** source in this
+tree still needs an explicit deploy; the working tree is not published automatically.
 
 ## Contents
 
@@ -98,6 +98,21 @@ need an explicit deploy; the working tree is not published automatically.
 - **Strength training** — 26-exercise library, sets/reps/load, volume, recent sessions,
   personal bests with an Epley estimated 1RM, repeat-last-workout, a rest countdown that
   survives tab changes, and an estimated training burn. Cardio remains a separate MET log.
+- **Routines** — save any completed session as a named routine and start it again in one
+  tap. The loads become starting targets, the routine keeps its own copy, the list puts
+  recently used routines first, renaming leaves the targets alone, and deleting one is
+  undoable. Routines travel in the JSON backup and the merge import.
+- **Plate maths and warm-ups** — every strength exercise has a panel that rounds a target
+  down to plates you can load and shows the per-side stack, the shortfall when the rack
+  cannot hit the number, and a 40/60/80% warm-up ramp at 5/3/1 reps. Metric 20 kg, metric
+  with microplates and imperial 45 lb bars are built in; the session stays in kilograms.
+- **Routine check-in** — Progress shows each exercise in a saved routine with the final set
+  from its latest session and the change in load and reps from the session before. Switch
+  between saved routines; a skipped exercise compares with its own last session.
+- **Weekly sets by muscle** — Progress totals the last seven days of working sets and
+  tonnage for chest, back, shoulders, arms, legs, glutes, core and unknown exercises, and
+  states the common 10–20 sets-per-muscle range as information. Each set counts once for
+  the exercise’s primary muscle, so the number is a floor, not an estimate of secondary work.
 - **Meal planning** — plan recipes across a seven-day strip, log a whole day at once, and get
   a shopping list that aggregates and scales every ingredient in the week.
 - **Vitals** — optional body fat, resting heart rate, blood pressure and sleep check-ins in
@@ -130,7 +145,10 @@ need an explicit deploy; the working tree is not published automatically.
   plus a single CSV journal for food, weight, water, measurements, vitals, notes, strength,
   cardio and fasts. Fuel asks the browser for persistent storage and reports how much it
   uses. After 30 days without a JSON backup, Today offers a one-tap backup you can dismiss.
-  Metric or imperial. Erase whenever you want.
+  A tracker diary import takes a MyFitnessPal, Cronometer or generic CSV, previews the rows,
+  dates and calories, and writes snapshot meals without a catalog lookup; a repeated file is
+  skipped on date, meal, name and calories, while two identical items inside one file are
+  kept. Metric or imperial. Erase whenever you want.
 
 ## Screens
 
@@ -208,7 +226,7 @@ by id, keep the newest copy, never duplicate a record, and validate before writi
 ### 5. Split the routes, then make the shell survive updates
 
 Today stayed eager; Plan, Train, Progress, Settings and every sheet became dynamic imports
-warmed on pointer/focus intent. The startup bundle fell from 315 KB to 158 KB. The service
+warmed on pointer/focus intent. The startup bundle fell from 315 KB to 162 KB. The service
 worker precaches the shell and every core route, but deliberately leaves the 454 KB barcode
 decoder out until the first camera scan. Updates were the hard part: a new worker must not
 strand an open tab that has not visited every route yet. The worker waits for the last Fuel
@@ -273,7 +291,7 @@ the measurements that disappointed me, and the parts that remain unverified.
 
 | Decision | Effect |
 | --- | --- |
-| No UI framework, no virtual DOM | 158.5 KB startup JS before compression (51.8 KB gzip) |
+| No UI framework, no virtual DOM | 161.8 KB startup JS before compression (52.5 KB gzip) |
 | Route and sheet splitting | Plan/Train/Progress/Settings and every sheet load on demand; Today stays eager |
 | No webfonts, no UI images, no icon font | first paint needs no extra requests |
 | In-memory state, write-behind IndexedDB | a log action never waits for disk |
@@ -281,7 +299,7 @@ the measurements that disappointed me, and the parts that remain unverified.
 | Two-letter bucketed search with a widening fallback | **0.010 ms** over 448 foods; **0.14 ms** over a synthetic 10,000-food index |
 | Derived recipe nutrition, cached per food set | 0.0002 ms for a three-ingredient recipe |
 | Canvas charts at device pixel ratio | no chart library, redraw only on resize |
-| Hand-written CSS, one file | 68.0 KB before compression (12.8 KB gzip) |
+| Hand-written CSS, one file | 69.1 KB before compression (12.9 KB gzip) |
 | Lazy 1D barcode decoder | 454 KB / 117 KB gzip, fetched only without BarcodeDetector, on the first scanner use |
 | Static build + service worker | instant launch and offline use after the first visit |
 
@@ -309,12 +327,12 @@ Production build, this machine, measured with the Performance API on a benchmark
 
 | Measure | Before the split | After the split |
 | --- | --- | --- |
-| Startup JavaScript | 315 KB · 92 KB gzip | **158 KB · 52 KB gzip** |
-| First-screen JS + CSS | 381 KB · 105 KB gzip | **226 KB · 65 KB gzip** |
-| Installed offline core | 446 KB | **434 KB** |
-| Entire production build | 900 KB | 923 KB |
+| Startup JavaScript | 315 KB · 92 KB gzip | **162 KB · 52 KB gzip** |
+| First-screen JS + CSS | 381 KB · 105 KB gzip | **231 KB · 65 KB gzip** |
+| Installed offline core | 446 KB | **467 KB** |
+| Entire production build | 900 KB | 959 KB |
 
-The startup bundle is **2.00× smaller** and the first screen needs 41% fewer raw bytes. A
+The startup bundle is **1.95× smaller** and the first screen needs 40% fewer raw bytes. A
 clean mirror skips the migration pass on a warm launch; an older mirror migrates and
 upgrades itself once, then takes the fast path on the next launch.
 Launch time was **not** a reliable win on this machine: warm `fuel-ready` samples ranged from
@@ -322,9 +340,10 @@ about 22 to 75 ms before and after, because browser and service-worker startup i
 fixed share and only about 18 ms is app work (evaluate the bundle, read the mirror, hydrate,
 build the screen). This is a byte and parse reduction, not a measured 2.5× launch speedup.
 
-Nor did the split halve installed bytes: the core was already 446 KB and is 434 KB now, while
-the total build grew 12 KB from chunk overhead. The 454 KB barcode decoder remains outside
-the install, so the offline core is 47% of the build. Memory did not halve either: on the
+Nor did the split halve installed bytes: the core was 446 KB before and is 467 KB now,
+because every lazy screen is still cached once it has been visited. The win is startup parse
+and first paint, not total install. The 454 KB barcode decoder remains outside the install,
+so the offline core is 49% of the build. Memory did not halve either: on the
 4,380-entry benchmark the JS heap stayed in the same 4–8 MB range before and after, with the
 entries dominating. These are spot measurements on this machine, not a promised range. The
 repeat launch never waits for the database: the mirror is read synchronously and IndexedDB
@@ -340,13 +359,13 @@ Store listings and install analyzers, December 2026:
 | MyFitnessPal, installed (Bitrise Size Analyzer) | 307.6 MB |
 | Cronometer, iOS App Store listing | 164.9 MB |
 | Cronometer, Android listing | 96 MB |
-| **Fuel, entire production build** | **923 KB** (startup 158 KB + CSS 68 KB + lazy screens 169 KB + icons 59 KB + lazy scanner 454 KB + shell 14.6 KB) |
+| **Fuel, entire production build** | **959 KB** (startup 162 KB + CSS 69 KB + lazy screens 197 KB + icons 59 KB + lazy scanner 454 KB + shell 13 KB + other 5 KB) |
 
 The whole app — HTML, CSS, JS, five icons, manifest and service worker — is smaller than a
-single screenshot from either rival. The **installed offline core is 434 KB, 47% of the
+single screenshot from either rival. The **installed offline core is 467 KB, 49% of the
 build**: every screen works offline once the cache has installed, while the 454 KB barcode
 decoder is left out until the first camera scan. Against MyFitnessPal's installed size the
-whole build is roughly **333×** less storage; the compressed first load is about **65 KB**, plus **117 KB** only on the first
+whole build is roughly **321×** less storage; the compressed first load is about **65 KB**, plus **117 KB** only on the first
 camera scan in a browser without BarcodeDetector.
 
 That is a real difference in kind, not a benchmark trick: there is no framework runtime, no
@@ -364,7 +383,7 @@ optional scanner decoder.
   and IndexedDB replaces it only if it holds a newer snapshot.
 - **Route and sheet splitting**: Today is the only eager view. Plan, Train, Progress,
   Settings and every sheet are dynamic imports, warmed on pointer/focus intent and cached
-  after first use. The startup bundle drops from 315 KB to 158 KB.
+  after first use. The startup bundle drops from 315 KB to 162 KB.
 - **Service worker**: a navigation goes to the network first and falls back to the cached
   shell, so a returning visitor can never be pinned to chunk names a later deploy no longer
   serves. A new build installs its own cache and waits for open pages to close before taking
@@ -393,7 +412,7 @@ optional scanner decoder.
 npm install
 npm run dev -- --host 127.0.0.1   # http://127.0.0.1:5173
 npm run build                     # type-check, then production build into dist/
-npm test                          # 224 unit tests (Bun test runner)
+npm test                          # 270 unit tests (Bun test runner)
 npm run bench                     # engine benchmark (needs Bun)
 npm run icons                     # regenerate PWA icons
 ```
@@ -662,13 +681,19 @@ for the measured numbers.
 - `.github/workflows/ci.yml` runs `npm ci`, the production build and the full test suite on
   every push and pull request.
 - `npm run build` — TypeScript strict type-check plus production build.
-- `npm test` — 224 tests / 1,418 assertions covering date-key arithmetic, target maths, unit
+- `npm test` — 279 tests / 1,675 assertions covering date-key arithmetic, target maths, unit
   round-trips, weight-trend rules and profile-weight restoration, recipe nutrition and
   portions, entry-snapshot scaling, import sanitisation, merge-import conflict rules,
   search ranking, typo and synonym recall, per-meal and rolling-week maths (including
   training-credited weekly targets), full plate snapshots and logging, portion memory after
   edits, Epley 1RM, per-nutrient micro coverage, optional micro scaling and CSV alignment,
-  v2 migration,
+  v2 migration, routines (save, copy independence, rename, recency, delete, sanitise, merge
+  import and the 100 cap), plate rounding in metric, microplate and imperial racks with
+  shortfall reporting and a microplate dead-end case,
+  warm-up ramp order and duplicates, routine check-in latest and previous final sets,
+  id/name matching, same-day order and empty rows, weekly sets by muscle with window edges
+  and unknown exercises, tracker CSV parsing (quoted commas, BOM/CRLF, comma or semicolon, several date
+  shapes, unit-suffixed numbers, rejected rows) and idempotent re-import,
   water/fast bounds, daily notes, vitals clamping and replacement, copied meals, repeated
   meals, whole-day copies, duplicate entries and multi-add snapshots, barcode checksum
   validation, link replacement and cleanup, scanner permission denial, known and unknown
@@ -751,12 +776,16 @@ for the measured numbers.
 - Offline reload was exercised by stopping the server on a local `dist/` preview and by the
   service-worker tests; the hosted origins were not taken offline, so the live offline page
   is covered only by those checks.
-- Release 2.1.4 checks: the production build, the strict type check and all 224 tests pass.
-  Both deployed origins were loaded in a real browser: the worker installs and activates, its
-  cache holds a plain 200 shell at `/` and no `/index.html`, and Today renders.
-  The screenshot pass was made at 390 px and 1280 px in both palettes against the production
-  build; it caught and fixed unreadable light-theme insets on the hero, rail, progress tiles
-  and form surfaces. The README screenshots are the resulting captures, not mockups.
+- Release 2.2.0 source checks: the production build and the strict type check pass locally,
+  and all 279 tests pass. The 22 files the offline app reads now total 467 KB (467,234
+  bytes); startup JS is 161.8 KB. The live origins were not redeployed for 2.2.0, so the 2.1.4
+  browser checks below remain the record for the hosted build.
+- Release 2.1.4 browser checks: both deployed origins were loaded in a real browser; the
+  worker installs and activates, its cache holds a plain 200 shell at `/` and no
+  `/index.html`, and Today renders. The screenshot pass was made at 390 px and 1280 px in
+  both palettes against the production build; it caught and fixed unreadable light-theme
+  insets on the hero, rail, progress tiles and form surfaces. The README screenshots are the
+  resulting captures, not mockups.
 
 Not exercised end to end: live camera detection, the real ZXing decoder, torch control or
 photo decoding in this camera-less preview host; CSV download in a browser save dialog, the

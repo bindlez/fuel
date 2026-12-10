@@ -1,9 +1,16 @@
 import { energyChart, weightChart } from '../ui/charts';
-import { addDays, daysBetween, longDate, monthDay, todayKey } from '../lib/date';
+import { addDays, dayLabel, daysBetween, longDate, monthDay, todayKey } from '../lib/date';
 import { goalProjection, weightTrend } from '../lib/trend';
 import { buildInsights } from '../lib/insights';
 import { escapeHtml, kcal as fmtKcal, grams as fmtG, kg as fmtKg, kgToLb, pct } from '../lib/format';
 import { estimatedMaintenance, withinCalorieTarget } from '../lib/nutrition';
+import { volumeBand, weeklySets } from '../lib/volume';
+import {
+  formatCheckInDelta,
+  routineCheckIns,
+  type CheckInExerciseResult,
+  type RoutineCheckIn,
+} from '../lib/checkin';
 import {
   clearCoachReview,
   coachWeeklyReview,
@@ -18,6 +25,7 @@ import {
   series,
   streak,
   strengthSorted,
+  strengthTemplates,
   targets,
   vitalsSorted,
   waterFor,
@@ -28,6 +36,47 @@ import { icon, toast } from '../ui/dom';
 import { openMeasurementSheet } from '../ui/sheets/measurement';
 import { openVitalsSheet } from '../ui/sheets/vitals';
 import { openWeightSheet } from '../ui/sheets/weight';
+
+let checkInRoutineId: string | null = null;
+
+function checkInRow(entry: CheckInExerciseResult, imperial: boolean): string {
+  const latest = entry.latest;
+  if (!latest) {
+    return `<li class="checkin">
+      <div class="checkin__main">
+        <span class="checkin__name">${escapeHtml(entry.name)}</span>
+        <span class="checkin__sub">not logged yet</span>
+      </div>
+      <div class="checkin__value"><b>—</b></div>
+    </li>`;
+  }
+  const delta = formatCheckInDelta(entry, imperial);
+  return `<li class="checkin">
+    <div class="checkin__main">
+      <span class="checkin__name">${escapeHtml(entry.name)}</span>
+      <span class="checkin__sub">${escapeHtml(dayLabel(latest.date))} · set ${latest.setNumber} of ${latest.setCount}</span>
+    </div>
+    <div class="checkin__value">
+      <b>${fmtKg(imperial ? kgToLb(latest.set.kg) : latest.set.kg)} <i>${imperial ? 'lb' : 'kg'}</i> × ${latest.set.reps}</b>
+      <span class="checkin__delta${delta.tone ? ` ${delta.tone}` : ''}">${escapeHtml(delta.text)}</span>
+    </div>
+  </li>`;
+}
+
+function checkInBody(checkIn: RoutineCheckIn, imperial: boolean): string {
+  return `<div class="checkin-routine">
+    <div class="session__top">
+      <span class="session__name">${escapeHtml(checkIn.name)}</span>
+      <span class="session__date">${checkIn.latestDate ? escapeHtml(dayLabel(checkIn.latestDate)) : 'no sessions yet'}</span>
+    </div>
+    <ul class="checkin-list">${checkIn.exercises.map((entry) => checkInRow(entry, imperial)).join('')}</ul>
+    ${
+      checkIn.latestDate
+        ? ''
+        : '<p class="fine fine--dim checkin__empty">Start this routine in Train and save a session to fill in the first check-in.</p>'
+    }
+  </div>`;
+}
 
 const MEASURE_FIELDS = [
   { key: 'waist', label: 'Waist' },
@@ -194,6 +243,69 @@ export function renderProgress(host: HTMLElement, days: 7 | 30, setDays: (days: 
   const weekMinutes =
     weekStrength.reduce((sum, session) => sum + session.minutes, 0) +
     weekCardio.reduce((sum, workout) => sum + workout.minutes, 0);
+  // Volume is always the last seven days, independent of the 7/30 toggle, so
+  // "this week" means the same thing on every range.
+  const muscleVolume = weeklySets(getState().strength, 7, todayKey());
+  const bandLabel = (sets: number): string => {
+    const band = volumeBand(sets);
+    return band === 'low' ? 'below 10' : band === 'high' ? 'above 20' : '10–20';
+  };
+  const trainedGroups = muscleVolume.groups.filter((row) => row.sets > 0);
+  const untrainedGroups = muscleVolume.groups.filter((row) => row.sets === 0).map((row) => row.group);
+  const routines = strengthTemplates().filter((routine) => routine.exercises.length > 0);
+  const selectedRoutine =
+    routines.find((routine) => routine.id === checkInRoutineId) ?? routines[0] ?? null;
+  checkInRoutineId = selectedRoutine?.id ?? null;
+  const selectedCheckIn = selectedRoutine
+    ? routineCheckIns([selectedRoutine], strengthSorted())[0] ?? null
+    : null;
+  const checkInCard = `<section class="card" aria-label="Routine check-in">
+      <div class="card__head">
+        <h2 class="card__title">${icon('dumbbell', 16)} Routine check-in</h2>
+        <span class="card__meta">latest set</span>
+      </div>
+      ${
+        routines.length
+          ? `${
+              routines.length > 1
+                ? `<div class="chips chips--wrap checkin-chips" role="group" aria-label="Choose a routine">${routines
+                    .map(
+                      (routine) => `<button class="chip ${routine.id === selectedRoutine?.id ? 'is-on' : ''}" type="button" data-checkin-routine="${escapeHtml(routine.id)}" aria-pressed="${routine.id === selectedRoutine?.id}">${escapeHtml(routine.name)}</button>`
+                    )
+                    .join('')}</div>`
+                : ''
+            }
+            <div id="routine-checkin" aria-live="polite">${selectedCheckIn ? checkInBody(selectedCheckIn, imperial) : ''}</div>
+            <p class="fine fine--dim">Latest set is the final set saved for that exercise. The change compares it with the previous session that included the exercise.</p>`
+          : `<div class="empty empty--tight">
+               <p class="empty__title">No saved routines</p>
+               <p class="empty__body">Save a workout as a routine in Train. This card then shows each exercise's latest set and the change since the session before.</p>
+             </div>`
+      }
+    </section>`;
+  const muscleVolumeCard = `<section class="card" aria-label="Weekly sets by muscle">
+      <div class="card__head">
+        <h2 class="card__title">${icon('dumbbell', 16)} Weekly sets by muscle</h2>
+        <span class="card__meta">last 7 days</span>
+      </div>
+      ${
+        muscleVolume.totalSets
+          ? `<ul class="items">${trainedGroups
+              .map(
+                (row) => `<li class="item">
+                  <div class="item__main item__main--static">
+                    <span class="item__name">${row.group}</span>
+                    <span class="item__sub">${bandLabel(row.sets)} · ${fmtKcal(row.tonnageKg)} kg tonnage</span>
+                  </div>
+                  <span class="item__kcal">${row.sets}</span>
+                </li>`
+              )
+              .join('')}</ul>
+             ${untrainedGroups.length ? `<p class="fine fine--dim">No sets: ${untrainedGroups.join(', ')}.</p>` : ''}
+             <p class="fine fine--dim">${muscleVolume.totalSets} sets in the last 7 days. Each set counts once for the exercise's primary muscle, so secondary work is not counted. 10–20 sets per muscle per week is a common hypertrophy range; this is information, not a prescription.</p>`
+          : `<div class="empty empty--tight"><p class="empty__body">Log a strength session to see weekly sets by muscle.</p></div>`
+      }
+    </section>`;
   let microSugar = 0;
   let microSatFat = 0;
   let microSodium = 0;
@@ -316,6 +428,8 @@ export function renderProgress(host: HTMLElement, days: 7 | 30, setDays: (days: 
 
     ${reviewCard}
 
+    ${checkInCard}
+
     ${
       insights.length
         ? `<section class="card" aria-label="Insights">
@@ -359,6 +473,8 @@ export function renderProgress(host: HTMLElement, days: 7 | 30, setDays: (days: 
       </div>
       ${weightCard}
     </section>
+
+    ${muscleVolumeCard}
 
     <section class="card" aria-label="Body measurements">
       <div class="card__head">
@@ -545,6 +661,25 @@ export function renderProgress(host: HTMLElement, days: 7 | 30, setDays: (days: 
     button.addEventListener('click', () => openVitalsSheet({ date: todayKey() }));
   });
   host.querySelector('[data-print]')?.addEventListener('click', () => window.print());
+
+  host.querySelectorAll<HTMLButtonElement>('[data-checkin-routine]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const nextRoutine = routines.find(
+        (routine) => routine.id === button.dataset.checkinRoutine
+      );
+      if (!nextRoutine) return;
+      const next = routineCheckIns([nextRoutine], strengthSorted())[0];
+      if (!next) return;
+      checkInRoutineId = nextRoutine.id;
+      const body = host.querySelector<HTMLElement>('#routine-checkin');
+      if (body) body.innerHTML = checkInBody(next, imperial);
+      host.querySelectorAll<HTMLButtonElement>('[data-checkin-routine]').forEach((chip) => {
+        const on = chip.dataset.checkinRoutine === nextRoutine.id;
+        chip.classList.toggle('is-on', on);
+        chip.setAttribute('aria-pressed', String(on));
+      });
+    });
+  });
 
   const energyCanvas = host.querySelector<HTMLCanvasElement>('#energy-chart');
   if (energyCanvas) {

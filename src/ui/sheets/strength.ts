@@ -1,7 +1,23 @@
 import { EXERCISES, EXERCISE_BY_ID, type Exercise } from '../../data/exercises';
 import { dayLabel, todayKey } from '../../lib/date';
-import { escapeHtml } from '../../lib/format';
-import { addStrengthSession, type StrengthExercise, type StrengthSession } from '../../lib/store';
+import { escapeHtml, kgToLb } from '../../lib/format';
+import {
+  IMPERIAL_SETUP,
+  METRIC_MICRO_SETUP,
+  METRIC_SETUP,
+  formatPlateBreakdown,
+  plateBreakdown,
+  warmupRamp,
+  type PlateSetup,
+} from '../../lib/plates';
+import {
+  addStrengthSession,
+  getState,
+  touchStrengthTemplate,
+  type StrengthExercise,
+  type StrengthSession,
+  type StrengthTemplate,
+} from '../../lib/store';
 import { lastRestSeconds, startRest } from '../../lib/rest';
 import { confirmSheet, icon, must, openSheet, toast } from '../dom';
 
@@ -13,20 +29,92 @@ function blankExercise(exercise: Exercise): StrengthExercise {
   };
 }
 
-export function openStrengthSheet(options?: { date?: string; from?: StrengthSession }): void {
+function trimWeight(value: number): string {
+  return String(Math.round(value * 100) / 100);
+}
+
+function heaviestSet(exercise: StrengthExercise): number {
+  let best = 0;
+  for (const set of exercise.sets) if (set.kg > best) best = set.kg;
+  return best;
+}
+
+export function openStrengthSheet(options?: {
+  date?: string;
+  from?: StrengthSession;
+  template?: StrengthTemplate;
+}): void {
   const initial = options?.from;
-  // A repeat is a fresh session today, not an edit of the workout being copied.
+  const routine = options?.template;
+  // A repeat or a routine is a fresh session today, not an edit of either seed.
   let date = options?.date ?? todayKey();
-  const exercises: StrengthExercise[] = initial
-    ? initial.exercises.map((exercise) => ({
+  const seed = initial ?? routine;
+  const exercises: StrengthExercise[] = seed
+    ? seed.exercises.map((exercise) => ({
         id: exercise.id,
         name: exercise.name,
         sets: exercise.sets.map((set) => ({ ...set })),
       }))
     : [];
-  let name = initial ? `${initial.name} copy`.slice(0, 80) : 'Strength session';
+  let name = initial
+    ? `${initial.name} copy`.slice(0, 80)
+    : routine
+      ? routine.name
+      : 'Strength session';
   let minutes = initial?.minutes ?? 45;
   let dirty = false;
+  // Plate panel: one open at a time, target kept in display units per exercise.
+  let plateOpen = -1;
+  let micro = false;
+  const plateTargets = new Map<number, number>();
+  const imperial = (): boolean => getState().settings.profile.units === 'imperial';
+  const setupFor = (): PlateSetup =>
+    imperial() ? IMPERIAL_SETUP : micro ? METRIC_MICRO_SETUP : METRIC_SETUP;
+  const toDisplay = (kg: number): number => (imperial() ? kgToLb(kg) : kg);
+
+  function targetFor(index: number): number {
+    const stored = plateTargets.get(index);
+    if (stored !== undefined) return stored;
+    const exercise = exercises[index];
+    return Math.round(toDisplay(exercise ? heaviestSet(exercise) : 0) * 10) / 10;
+  }
+
+  function rampMarkup(index: number): string {
+    const setup = setupFor();
+    const target = targetFor(index);
+    const ramp = warmupRamp(target, setup);
+    if (!ramp.length) {
+      return `<p class="fine fine--dim">Warm-ups need a working weight above the ${trimWeight(setup.bar)} ${setup.unit} bar.</p>`;
+    }
+    return `<ul class="items">${ramp
+      .map(
+        (step) => `<li class="item"><span class="item__main item__main--static"><span class="item__name">${trimWeight(step.weight)} ${setup.unit} x ${step.reps}</span><span class="item__sub">${escapeHtml(formatPlateBreakdown(step.breakdown))}</span></span></li>`
+      )
+      .join('')}</ul>`;
+  }
+
+  function platePanelMarkup(index: number): string {
+    const exercise = exercises[index];
+    if (!exercise) return '';
+    const setup = setupFor();
+    const target = targetFor(index);
+    const result = plateBreakdown(target, setup);
+    return `
+      <div class="strength-sets" id="plate-panel-${index}">
+        <div class="row row--wrap">
+          <label class="field"><span class="field__label">Target (${setup.unit})</span>
+            <input class="field__input" type="number" inputmode="decimal" min="0" max="${setup.unit === 'kg' ? 1_000 : 2_200}" step="${setup.unit === 'kg' ? 0.5 : 1}" value="${trimWeight(target)}" data-plate-target="${index}" aria-label="Plate target for ${escapeHtml(exercise.name)} in ${setup.unit}" />
+          </label>
+          ${
+            setup.unit === 'kg'
+              ? `<button class="chip" type="button" data-plate-micro="${index}" aria-pressed="${micro}">${micro ? 'Microplates on' : 'Microplates'}</button>`
+              : ''
+          }
+        </div>
+        <p class="fine" id="plate-summary-${index}" aria-live="polite">${escapeHtml(formatPlateBreakdown(result))}</p>
+        <div id="plate-ramp-${index}" aria-live="polite">${rampMarkup(index)}</div>
+      </div>`;
+  }
 
   const { panel, close } = openSheet({
     label: 'Log strength workout',
@@ -44,7 +132,7 @@ export function openStrengthSheet(options?: { date?: string; from?: StrengthSess
   panel.innerHTML = `
     <header class="sheet__head">
       <div class="sheet__headtext">
-        <h2 class="sheet__title">${initial ? 'Repeat workout' : 'Log strength'}</h2>
+        <h2 class="sheet__title">${initial ? 'Repeat workout' : routine ? 'Start routine' : 'Log strength'}</h2>
         <p class="sheet__sub"><span id="session-day">${dayLabel(date)}</span> · sets, reps and load</p>
       </div>
       <button class="iconbtn" type="button" data-close aria-label="Close">${icon('close')}</button>
@@ -110,7 +198,11 @@ export function openStrengthSheet(options?: { date?: string; from?: StrengthSess
               )
               .join('')}
           </div>
-          <button class="linkbtn strength-block__add" type="button" data-add-set="${exerciseIndex}">${icon('plus', 14)} Add set</button>
+          <div class="row row--wrap">
+            <button class="linkbtn strength-block__add" type="button" data-add-set="${exerciseIndex}">${icon('plus', 14)} Add set</button>
+            <button class="linkbtn" type="button" data-plates-ex="${exerciseIndex}" aria-expanded="${plateOpen === exerciseIndex}">Plates &amp; warm-up</button>
+          </div>
+          ${plateOpen === exerciseIndex ? platePanelMarkup(exerciseIndex) : ''}
         </section>`
       )
       .join('');
@@ -131,6 +223,26 @@ export function openStrengthSheet(options?: { date?: string; from?: StrengthSess
 
   list.addEventListener('click', (event) => {
     const target = event.target as HTMLElement;
+    const platesEx = target.closest<HTMLButtonElement>('[data-plates-ex]');
+    if (platesEx) {
+      const index = Number(platesEx.dataset.platesEx);
+      plateOpen = plateOpen === index ? -1 : index;
+      if (plateOpen >= 0) {
+        const exercise = exercises[plateOpen];
+        plateTargets.set(
+          plateOpen,
+          Math.round(toDisplay(exercise ? heaviestSet(exercise) : 0) * 10) / 10
+        );
+      }
+      paintList();
+      return;
+    }
+    const microBtn = target.closest<HTMLButtonElement>('[data-plate-micro]');
+    if (microBtn) {
+      micro = !micro;
+      paintList();
+      return;
+    }
     const restSet = target.closest<HTMLButtonElement>('[data-rest-set]');
     if (restSet) {
       const [exerciseIndex, setIndex] = String(restSet.dataset.restSet).split(':').map(Number);
@@ -144,6 +256,9 @@ export function openStrengthSheet(options?: { date?: string; from?: StrengthSess
     const removeEx = target.closest<HTMLButtonElement>('[data-remove-ex]');
     if (removeEx) {
       exercises.splice(Number(removeEx.dataset.removeEx), 1);
+      // Indices shifted, so a panel target would point at the wrong exercise.
+      plateOpen = -1;
+      plateTargets.clear();
       dirty = true;
       paintList();
       return;
@@ -170,6 +285,20 @@ export function openStrengthSheet(options?: { date?: string; from?: StrengthSess
     }
   });
 
+  list.addEventListener('input', (event) => {
+    const input = (event.target as HTMLElement).closest<HTMLInputElement>('[data-plate-target]');
+    if (!input) return;
+    const index = Number(input.dataset.plateTarget);
+    const display = Number(input.value);
+    if (!Number.isFinite(display) || display <= 0) return;
+    plateTargets.set(index, display);
+    const setup = setupFor();
+    const summary = panel.querySelector<HTMLElement>(`#plate-summary-${index}`);
+    if (summary) summary.textContent = formatPlateBreakdown(plateBreakdown(display, setup));
+    const ramp = panel.querySelector<HTMLElement>(`#plate-ramp-${index}`);
+    if (ramp) ramp.innerHTML = rampMarkup(index);
+  });
+
   panel.querySelector('#add-exercise')?.addEventListener('click', () => {
     const exercise = EXERCISE_BY_ID.get(select.value);
     if (!exercise) return;
@@ -181,6 +310,8 @@ export function openStrengthSheet(options?: { date?: string; from?: StrengthSess
     } else {
       exercises.push(blankExercise(exercise));
     }
+    plateOpen = -1;
+    plateTargets.clear();
     dirty = true;
     paintList();
     panel.querySelector('.sheet__body')?.scrollTo({ top: panel.querySelector('.sheet__body')?.scrollHeight ?? 0, behavior: 'smooth' });
@@ -221,11 +352,13 @@ export function openStrengthSheet(options?: { date?: string; from?: StrengthSess
       toast('Add at least one set with reps');
       return;
     }
+    if (routine) touchStrengthTemplate(routine.id);
     toast(`${saved.name} saved · ${saved.exercises.length} ${saved.exercises.length === 1 ? 'exercise' : 'exercises'}`);
     close();
   });
 
   form.addEventListener('submit', (event) => event.preventDefault());
   paintList();
-  if (!initial) nameInput.select();
+  // A routine start focuses the first set, not the name it inherited.
+  if (!initial && !routine) nameInput.select();
 }

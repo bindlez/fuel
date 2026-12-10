@@ -5,6 +5,47 @@ cache name is derived from the build, so every deploy gets its own cache without
 
 This changelog starts at 2.1.1; earlier tags are available in git history.
 
+## 2.2.0 — 2026-12-10
+
+A training-depth and portability release. The data model adds saved routines; existing
+exports and local diaries remain compatible. An imported backup without routines loads with
+an empty routine list, and an older cached mirror falls back to the full migration path.
+
+### Added
+
+- **Routines.** Save any logged strength session as a named routine, then start a new session
+  from it in one tap. The loads become starting targets, the session and the routine stay
+  separate, the list is ordered by last use, rename leaves the targets alone, and delete is
+  undoable. Routines live in the local state, the JSON backup and the merge import like
+  every other record.
+- **Plate calculator and warm-up ramp.** Every strength exercise has a “Plates & warm-up”
+  panel. It rounds a target down to plates you can actually load, shows the per-side stack,
+  the shortfall when the target cannot be matched, and a 40/60/80% ramp at 5/3/1 reps.
+  Metric (20 kg bar, 1.25 kg plates), microplates and imperial (45 lb bar) are supported.
+  The session store still keeps kilograms; the panel converts at the edge.
+- **Routine check-in.** Progress shows each exercise in a saved routine with the final set
+  from its latest session and the change in load and reps from the session before. A routine
+  selector keeps several routines on one card, an exercise that was skipped compares with its
+  own last session, and an unlogged exercise is shown as empty rather than as no change.
+- **Weekly sets by muscle.** Progress shows last-7-day working sets and tonnage for chest,
+  back, shoulders, arms, legs, glutes, core and unknown exercises, with the common 10–20
+  sets-per-muscle range stated as information, not a prescription. Each set counts once for
+  the exercise’s primary muscle.
+- **Tracker CSV import.** Settings can import a MyFitnessPal, Cronometer or generic diary
+  CSV. Quoted fields, BOM, CRLF, comma or semicolon delimiters, several date shapes, meal
+  labels and unit-suffixed numbers are handled. The sheet previews rows, dates, calories and
+  a rejected-row count before anything is written; imported rows become snapshot meals, never
+  catalog links, and a repeated file is skipped on date, meal, name and calories. Duplicate
+  items inside one file are kept.
+- **Tests** grew by 55: routines (10), plate and warm-up maths (13), CSV import (14),
+  weekly volume (9) and routine check-in (9).
+
+### Changed
+
+- README, the build story and the changelog describe routines, plate maths, routine
+  check-ins, muscle volume and diary import.
+- The release version is 2.2.0. The service-worker cache name is still derived from the build.
+
 ## 2.1.4 — 2026-12-08
 
 This release fixes the deployed site loading for returning visitors. No data model changes;

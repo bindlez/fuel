@@ -114,6 +114,16 @@ export interface StrengthSession {
   at: number;
 }
 
+/** A saved routine: the exercises and target sets to start a new session from. */
+export interface StrengthTemplate {
+  id: string;
+  name: string;
+  exercises: StrengthExercise[];
+  createdAt: number;
+  /** Last time a session was started from it, so the list can put recents first. */
+  at: number;
+}
+
 export type MeasurementKey = 'waist' | 'hips' | 'chest' | 'arm' | 'thigh';
 
 export interface Measurement {
@@ -221,6 +231,7 @@ export interface AppState {
   water: WaterLog[];
   fasts: Fast[];
   strength: StrengthSession[];
+  templates: StrengthTemplate[];
   measurements: Measurement[];
   vitals: VitalLog[];
   notes: DailyNote[];
@@ -334,6 +345,7 @@ export function emptyState(): AppState {
     water: [],
     fasts: [],
     strength: [],
+    templates: [],
     measurements: [],
     vitals: [],
     notes: [],
@@ -501,6 +513,14 @@ export function migrate(raw: unknown): AppState {
           .map(sanitizeStrengthSession)
           .filter((session) => session.exercises.length > 0)
       : [],
+    templates: dedupeStrengthTemplates(
+      Array.isArray(data.templates)
+        ? data.templates
+            .filter(isStrengthTemplate)
+            .map(sanitizeStrengthTemplate)
+            .filter((template) => template.exercises.length > 0)
+        : []
+    ),
     measurements: dedupeMeasurements(
       Array.isArray(data.measurements)
         ? data.measurements.filter(isMeasurement).map(sanitizeMeasurement)
@@ -691,8 +711,10 @@ function sanitizeStrengthSession(session: StrengthSession): StrengthSession {
     for (const set of exercise.sets.slice(0, 20)) {
       if (!set || typeof set !== 'object') continue;
       if (!Number.isFinite(set.reps) || !Number.isFinite(set.kg)) continue;
+      const reps = Math.round(num(set.reps, 0, 0, 1_000));
+      if (reps <= 0) continue;
       sets.push({
-        reps: Math.round(num(set.reps, 0, 0, 1_000)),
+        reps,
         kg: Math.round(num(set.kg, 0, 0, 1_000) * 10) / 10,
       });
     }
@@ -712,6 +734,61 @@ function sanitizeStrengthSession(session: StrengthSession): StrengthSession {
     exercises,
     at: num(session.at, 0, 0, Number.MAX_SAFE_INTEGER),
   };
+}
+
+function isStrengthTemplate(value: unknown): value is StrengthTemplate {
+  if (!value || typeof value !== 'object') return false;
+  const template = value as StrengthTemplate;
+  return (
+    typeof template.id === 'string' &&
+    template.id.length > 0 &&
+    typeof template.name === 'string' &&
+    Array.isArray(template.exercises)
+  );
+}
+
+function sanitizeTemplateExercises(raw: unknown): StrengthExercise[] {
+  const exercises: StrengthExercise[] = [];
+  for (const exercise of Array.isArray(raw) ? raw.slice(0, 30) : []) {
+    if (!exercise || typeof exercise !== 'object') continue;
+    if (typeof exercise.name !== 'string' || !exercise.name.trim()) continue;
+    if (!Array.isArray(exercise.sets)) continue;
+    const sets: StrengthSet[] = [];
+    for (const set of exercise.sets.slice(0, 20)) {
+      if (!set || typeof set !== 'object') continue;
+      if (!Number.isFinite(set.reps) || !Number.isFinite(set.kg)) continue;
+      const reps = Math.round(num(set.reps, 0, 0, 1_000));
+      if (reps <= 0) continue;
+      sets.push({
+        reps,
+        kg: Math.round(num(set.kg, 0, 0, 1_000) * 10) / 10,
+      });
+    }
+    if (!sets.length) continue;
+    exercises.push({
+      id: typeof exercise.id === 'string' && exercise.id ? exercise.id.slice(0, 80) : `exercise-${exercises.length}`,
+      name: exercise.name.trim().slice(0, 80),
+      sets,
+    });
+  }
+  return exercises;
+}
+
+function sanitizeStrengthTemplate(template: StrengthTemplate): StrengthTemplate {
+  const safeId = template.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+  return {
+    id: safeId || `template-${template.createdAt ?? 0}`,
+    name: template.name.trim().slice(0, 80) || 'My routine',
+    exercises: sanitizeTemplateExercises(template.exercises),
+    createdAt: num(template.createdAt, 0, 0, Number.MAX_SAFE_INTEGER),
+    at: num(template.at, 0, 0, Number.MAX_SAFE_INTEGER),
+  };
+}
+
+function dedupeStrengthTemplates(templates: StrengthTemplate[]): StrengthTemplate[] {
+  const byId = new Map<string, StrengthTemplate>();
+  for (const template of templates) byId.set(template.id, template);
+  return [...byId.values()].slice(0, 100);
 }
 
 const MEASUREMENT_KEYS: MeasurementKey[] = ['waist', 'hips', 'chest', 'arm', 'thigh'];
@@ -983,6 +1060,7 @@ const CLEAN_RECORD_CHECKS = [
   ['water', isWater],
   ['fasts', isFast],
   ['strength', isStrengthSession],
+  ['templates', isStrengthTemplate],
   ['measurements', isMeasurement],
   ['vitals', isVital],
   ['notes', isNote],
@@ -1367,6 +1445,143 @@ export function addStrengthSession(input: {
 export function removeStrengthSession(id: string): void {
   state.strength = state.strength.filter((session) => session.id !== id);
   commit();
+}
+
+/* -------------------------------------------------------------- routines -- */
+
+/** Saved routines, most recently used first. */
+export function strengthTemplates(): StrengthTemplate[] {
+  return [...state.templates].sort((a, b) => b.at - a.at || a.name.localeCompare(b.name));
+}
+
+export function strengthTemplateById(id: string): StrengthTemplate | undefined {
+  return state.templates.find((template) => template.id === id);
+}
+
+/**
+ * Save a routine from an exercise list. Load targets are kept so the next
+ * session starts near the working weight, but they are targets, not history.
+ */
+export function addStrengthTemplate(input: {
+  name: string;
+  exercises: StrengthExercise[];
+}): StrengthTemplate | null {
+  const exercises = sanitizeTemplateExercises(input.exercises);
+  if (!exercises.length) return null;
+  const at = Date.now();
+  const template: StrengthTemplate = {
+    id: `template-${uid()}`,
+    name: input.name.trim().slice(0, 80) || 'My routine',
+    exercises,
+    createdAt: at,
+    at,
+  };
+  state.templates.push(template);
+  if (state.templates.length > 100) {
+    const keep = new Set(
+      [...state.templates]
+        .sort((a, b) => b.at - a.at)
+        .slice(0, 100)
+        .map((item) => item.id)
+    );
+    state.templates = state.templates.filter((item) => keep.has(item.id));
+  }
+  commit();
+  return template;
+}
+
+export function renameStrengthTemplate(id: string, name: string): boolean {
+  const template = strengthTemplateById(id);
+  const value = name.trim().slice(0, 80);
+  if (!template || !value) return false;
+  template.name = value;
+  commit();
+  return true;
+}
+
+/** Mark a routine as just used so it moves to the top of the list. */
+export function touchStrengthTemplate(id: string): void {
+  const template = strengthTemplateById(id);
+  if (!template) return;
+  template.at = Date.now();
+  commit();
+}
+
+export function removeStrengthTemplate(id: string): void {
+  const before = state.templates.length;
+  state.templates = state.templates.filter((template) => template.id !== id);
+  if (state.templates.length !== before) commit();
+}
+
+/* ------------------------------------------------------------- csv import -- */
+
+export interface ImportedEntry {
+  date: string;
+  meal: Meal;
+  name: string;
+  kcal: number;
+  p: number;
+  c: number;
+  f: number;
+  fiber?: number;
+  sugar?: number;
+  satFat?: number;
+  sodium?: number;
+  grams?: number;
+}
+
+/**
+ * Append diary rows from a CSV export. A row that matches an existing entry on
+ * date, meal, name and rounded calories is treated as the same meal and skipped,
+ * so importing the same file twice does not double the diary.
+ */
+export function addImportedEntries(rows: ImportedEntry[]): { added: number; skipped: number } {
+  const signature = (date: string, meal: string, name: string, kcal: number): string =>
+    `${date}|${meal}|${name.trim().toLowerCase()}|${Math.round(kcal)}`;
+  // Count matching rows already in the diary, so re-importing a file with two
+  // identical items (two coffees) skips both, while a first import keeps both.
+  const remaining = new Map<string, number>();
+  for (const entry of state.entries) {
+    const key = signature(entry.date, entry.meal, entry.name, entry.kcal);
+    remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  }
+  let added = 0;
+  let skipped = 0;
+  const at = Date.now();
+  for (const row of rows) {
+    const name = row.name.trim().slice(0, 80);
+    if (!name || !isDate(row.date) || !MEALS.includes(row.meal) || !Number.isFinite(row.kcal)) {
+      skipped++;
+      continue;
+    }
+    const key = signature(row.date, row.meal, name, row.kcal);
+    const matches = remaining.get(key) ?? 0;
+    if (matches > 0) {
+      remaining.set(key, matches - 1);
+      skipped++;
+      continue;
+    }
+    state.entries.push({
+      id: uid(),
+      date: row.date,
+      meal: row.meal,
+      name,
+      kcal: Math.round(num(row.kcal, 0, 0, 100_000)),
+      p: Math.round(num(row.p, 0, 0, 10_000) * 10) / 10,
+      c: Math.round(num(row.c, 0, 0, 10_000) * 10) / 10,
+      f: Math.round(num(row.f, 0, 0, 10_000) * 10) / 10,
+      fiber: Math.round(num(row.fiber, 0, 0, 10_000) * 10) / 10,
+      ...(row.sugar !== undefined ? { sugar: Math.round(num(row.sugar, 0, 0, 10_000) * 10) / 10 } : {}),
+      ...(row.satFat !== undefined ? { satFat: Math.round(num(row.satFat, 0, 0, 10_000) * 10) / 10 } : {}),
+      ...(row.sodium !== undefined ? { sodium: Math.round(num(row.sodium, 0, 0, 100_000)) } : {}),
+      ...(row.grams !== undefined ? { grams: Math.round(num(row.grams, 0, 0, 100_000)) } : {}),
+      quick: true,
+      at: at + added,
+    });
+    added++;
+  }
+  if (added) commit();
+  return { added, skipped };
 }
 
 export function measurementsSorted(): Measurement[] {
@@ -2730,6 +2945,15 @@ export function mergeState(raw: unknown, dryRun = false): MergeCounts {
     other++;
   }
 
+  const templates = [...state.templates];
+  const templateIds = new Set(templates.map((template) => template.id));
+  for (const template of incoming.templates) {
+    if (templateIds.has(template.id)) continue;
+    templateIds.add(template.id);
+    templates.push(template);
+    other++;
+  }
+
   const favorites = [...new Set([...state.favorites, ...incoming.favorites])];
   const portions = { ...incoming.portions, ...state.portions };
   const lastExportAt = Math.max(state.lastExportAt, incoming.lastExportAt);
@@ -2750,6 +2974,7 @@ export function mergeState(raw: unknown, dryRun = false): MergeCounts {
   state.plan = plan;
   state.barcodes = barcodes;
   state.plates = plates;
+  state.templates = templates;
   state.favorites = favorites;
   state.portions = portions;
   state.lastExportAt = lastExportAt;
