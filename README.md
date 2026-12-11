@@ -19,21 +19,32 @@ No account. No server. No analytics. No spinners. Your diary is local data, not 
   &nbsp;·&nbsp;
   <a href="https://fuel-n81xlm-preview.freebuff.site">Preview build</a>
   &nbsp;·&nbsp;
+  <a href="https://github.com/bindlez/fuel">Source</a>
+  &nbsp;·&nbsp;
   <a href="docs/guides/using-fuel.md">User guide</a>
   &nbsp;·&nbsp;
   <a href="docs/guides/how-fuel-was-built.md">How it was made</a>
 </p>
 
-## Try it
+## At a glance
 
-- **Demo:** [fuel-n81xlm-preview.freebuff.site](https://fuel-n81xlm-preview.freebuff.site)
-- **Release:** [fuel-n81xlm.freebuff.site](https://fuel-n81xlm.freebuff.site)
+| Item | Detail |
+| --- | --- |
+| **Status** | v2.2.0 is live. Newer work is on `main` but is not deployed yet. |
+| **Stack** | Vite 7, strict TypeScript, vanilla DOM and IndexedDB |
+| **Data** | Local only: no account, server, analytics or cloud sync |
+| **License** | [MIT](LICENSE) |
 
-The demo and release serve the **v2.2.0** build. The working tree is not published
-automatically; a release is deployed from `dist/`.
+## What's new in `main`
+
+The live sites still serve v2.2.0. `main` adds four unreleased features: in-place editing of
+saved workouts and routines, automatic local backup, equipment-aware strength logging and
+per-exercise history. The full list is below; the [changelog](CHANGELOG.md) has the release
+notes. The working tree is not published automatically; a release is deployed from `dist/`.
 
 ## Contents
 
+- [What's new in main](#whats-new-in-main)
 - [What it does](#what-it-does)
 - [Screens](#screens)
 - [How Fuel was made](#how-fuel-was-made)
@@ -47,6 +58,7 @@ automatically; a release is deployed from `dist/`.
 - [FAQ](#faq)
 - [Verification](#verification)
 - [Known limits and next steps](#known-limits-and-next-steps)
+- [License](#license)
 - [Changelog](CHANGELOG.md)
 
 ## What it does
@@ -95,17 +107,26 @@ automatically; a release is deployed from `dist/`.
   and the CSV journal. Useful for energy, hunger, cravings or a meal worth repeating.
 - **Hydration and fasting** — a water bar with quick 250/500 ml adds, and a 16:8 or 18:6
   fasting timer with the last completed fast and weekly completed-fast totals.
-- **Strength training** — 26-exercise library, sets/reps/load, volume, recent sessions,
-  personal bests with an Epley estimated 1RM, repeat-last-workout, a rest countdown that
-  survives tab changes, and an estimated training burn. Cardio remains a separate MET log.
+- **Strength training** — 26-exercise library with equipment, sets/reps/load, volume, in-place
+  editing of saved sessions, recent sessions, personal bests with a top-set Epley estimate,
+  per-exercise history for the last 10 sessions (top set, estimated 1RM, volume and trend),
+  repeat-last-workout, a rest countdown that survives tab changes, and an estimated training
+  burn. Cardio remains a separate MET log.
 - **Routines** — save any completed session as a named routine and start it again in one
   tap. The loads become starting targets, the routine keeps its own copy, the list puts
-  recently used routines first, renaming leaves the targets alone, and deleting one is
-  undoable. Routines travel in the JSON backup and the merge import.
-- **Plate maths and warm-ups** — every strength exercise has a panel that rounds a target
-  down to plates you can load and shows the per-side stack, the shortfall when the rack
-  cannot hit the number, and a 40/60/80% warm-up ramp at 5/3/1 reps. Metric 20 kg, metric
-  with microplates and imperial 45 lb bars are built in; the session stays in kilograms.
+  recently used routines first, renaming leaves the targets alone, editing changes exercises,
+  order and targets in place, and deleting one is undoable. Routines travel in the JSON backup
+  and the merge import.
+- **Edit saved training** — open a saved workout from Train and change its date, minutes,
+  exercises, sets or order. The same id and place in the list stay, and the burn is recomputed
+  only when the minutes change. Open a saved routine and change its exercises, order or target
+  sets; its id and last-used time stay. Empty edits and zero-rep sets are refused instead of
+  silently dropping data.
+- **Plate maths and warm-ups** — barbell exercises have a panel that rounds a target down to
+  plates you can load and shows the per-side stack, the shortfall when the rack cannot hit the
+  number, and a 40/60/80% warm-up ramp at 5/3/1 reps. Dumbbell loads are labelled total kg;
+  bodyweight, cable, machine and custom moves hide the panel. Metric 20 kg, metric with
+  microplates and imperial 45 lb bars are built in; the session stays in kilograms.
 - **Routine check-in** — Progress shows each exercise in a saved routine with the final set
   from its latest session and the change in load and reps from the session before. Switch
   between saved routines; a skipped exercise compares with its own last session.
@@ -143,8 +164,11 @@ automatically; a release is deployed from `dist/`.
 - **Portability and data safety** — full JSON export and import, with a merge option that
   adds new entries, keeps the newest copy of a conflicting id and never duplicates a record;
   plus a single CSV journal for food, weight, water, measurements, vitals, notes, strength,
-  cardio and fasts. Fuel asks the browser for persistent storage and reports how much it
-  uses. After 30 days without a JSON backup, Today offers a one-tap backup you can dismiss.
+  cardio and fasts. An optional automatic backup writes a dated JSON file to a folder you
+  choose once; the folder handle stays in this browser and the manual export remains the
+  fallback where folder access is unavailable. Fuel asks the browser for persistent storage
+  and reports how much it uses. After 30 days without a JSON backup, Today offers a one-tap
+  backup you can dismiss.
   A tracker diary import takes a MyFitnessPal, Cronometer or generic CSV, previews the rows,
   dates and calories, and writes snapshot meals without a catalog lookup; a repeated file is
   skipped on date, meal, name and calories, while two identical items inside one file are
@@ -219,9 +243,10 @@ without a server. The same table feeds recipes, plates, the coach and the shoppi
 
 The diary is written to IndexedDB and mirrored synchronously to `localStorage`, so a warm
 launch paints before the database opens and a killed tab does not take the last entry with
-it. Saves are debounced and flushed on `pagehide` and `visibilitychange`. JSON export is the
-real backup; CSV is the escape hatch. The import path is deliberately conservative: merge
-by id, keep the newest copy, never duplicate a record, and validate before writing.
+it. Saves are debounced and flushed on `pagehide` and `visibilitychange`. JSON export, or the
+optional automatic folder copy, is the real backup; CSV is the escape hatch. The import path
+is deliberately conservative: merge by id, keep the newest copy, never duplicate a record,
+and validate before writing.
 
 ### 5. Split the routes, then make the shell survive updates
 
@@ -256,7 +281,7 @@ so, and the benchmark says so too.
 | --- | --- |
 | Vanilla TypeScript, no UI framework | A food diary does not need a virtual DOM; the startup budget belongs to the user |
 | One CSS file with tokens | The light/dark swap is a variable change, not a second stylesheet |
-| Local-first, no account | Privacy is a product property, not a setting; export is the backup |
+| Local-first, no account | Privacy is a product property, not a setting; export is the backup, with an optional local folder copy |
 | A curated local food table | Instant, offline and explainable beats a branded catalog that needs a server |
 | Route and sheet splitting | Today is the product; everything else can arrive on intent |
 | Pure functions for maths and rules | Testable, explainable, and reusable by a future on-device model |
@@ -412,7 +437,7 @@ optional scanner decoder.
 npm install
 npm run dev -- --host 127.0.0.1   # http://127.0.0.1:5173
 npm run build                     # type-check, then production build into dist/
-npm test                          # 270 unit tests (Bun test runner)
+npm test                          # 321 unit tests (Bun test runner)
 npm run bench                     # engine benchmark (needs Bun)
 npm run icons                     # regenerate PWA icons
 ```
@@ -452,14 +477,15 @@ src/ui/actions.ts          lazy sheet entry points and one-dialog guard
 src/styles.css             complete design system and responsive layout
 src/views/today.ts         energy ring, macros, meals, water, fasting, training, weight
 src/views/plan.ts          seven-day recipe planner and live shopping list
-src/views/train.ts         strength sessions, volume, PRs and cardio
+src/views/train.ts         strength sessions, edit controls, volume, PRs and cardio
 src/views/progress.ts      charts, weekly review, measurements, consistency grid
 src/views/settings.ts      targets, habits, custom foods, export/import, install, diagnostics
 src/ui/sheets/food.ts      search, portions, quick calories, entry editing
 src/ui/recipe-builder.ts   inline recipe draft, ingredients, keyboard flow
 src/ui/sheets/recipeTrust.ts legacy recipe coach check, local tags and confirmation
 src/ui/sheets/activity.ts  MET activity picker and duration
-src/ui/sheets/strength.ts  strength session builder, sets/reps/load
+src/ui/sheets/strength.ts  strength builder and in-place edit sheet, sets/reps/load
+src/ui/sheets/exercise-history.ts per-lift history sheet and trend line
 src/ui/sheets/plan.ts      recipe picker for a planned meal
 src/ui/sheets/measurement.ts body check-in form
 src/ui/sheets/vitals.ts    body fat, heart rate, blood pressure and sleep check-in
@@ -476,8 +502,10 @@ src/lib/db.ts              IndexedDB + localStorage persistence, sync mirror rea
 src/lib/backup.ts          backup-age rule for the reminder (pure)
 src/lib/insights.ts        eight local insight rules over logged data (pure)
 src/lib/rest.ts            rest countdown persisted across tabs (pure clock maths)
+src/lib/exercise-history.ts per-lift rows, top set, estimate and trend (pure)
 src/lib/theme.ts           system/dark/light appearance preference
 src/lib/export.ts          JSON/CSV download and the backup timestamp
+src/lib/auto-backup.ts     optional folder backup, handle persistence and dated writes
 src/lib/backup-import.ts   bounded, testable backup file parsing
 src/lib/nutrition.ts       BMR/TDEE, macro targets, MET burn (pure)
 src/lib/recipes.ts         ingredient maths, per-serving Food derivation (pure)
@@ -496,7 +524,7 @@ src/lib/trend.ts           pure weight-trend maths with a two-weigh-in rule
 src/data/foods.ts          448-item curated food database, per 100 g, with household portions
 src/data/foodRestrictions.ts curated tags and the single/composite coverage gate
 src/data/activities.ts     MET table
-src/data/exercises.ts      strength library, volume, personal bests (pure)
+src/data/exercises.ts      strength library with equipment, volume, personal bests (pure)
 scripts/bench.ts           engine benchmark with assertions
 scripts/sw-version.mjs     build-derived service-worker cache name
 scripts/make-icons.mjs     dependency-free PNG icon generator
@@ -509,6 +537,13 @@ tests/actions.test.ts      lazy sheet loading, duplicate guard and onboarding ra
 tests/mirror.test.ts       clean mirror fast path, legacy fallback and one-time upgrade
 tests/routes.test.ts       tab validation and harmless no-op preloads
 tests/sw-version.test.ts   CSS, shell and order sensitivity of the cache name
+tests/auto-backup.test.ts  dated names, folder writes, aborts, privacy and silent commits
+tests/exercise-history.test.ts ten-session window, top set, estimate, volume and trend
+tests/exercise-history-sheet.test.ts requested lift, selector and rendered history
+tests/exercise-equipment.test.ts library equipment coverage and id/name resolution
+tests/strength-sheet.test.ts validation, reorder focus and equipment-gated plate panel
+tests/training-edit.test.ts in-place update rules, burn recompute and empty-edit refusal
+tests/train-edit-flow.test.ts Train Edit button through save for a workout and a routine
 tests/backup-import.test.ts wrapped/bare backups, malformed files and the size ceiling
 tests/sites-worker.test.ts security and revalidation headers on the Sites worker
 tests/production-assets.test.ts manifest, icon files and no-inline-script shell
@@ -517,10 +552,12 @@ tests/production-assets.test.ts manifest, icon files and no-inline-script shell
 ### Data model
 
 ```ts
+Exercise         { id, name, group, equipment: barbell | dumbbell | cable | machine | bodyweight }
 Entry            { id, date, meal, name, foodId?, grams?, kcal, p, c, f, fiber,
                    sugar?, satFat?, sodium?, at }
 Workout          { id, date, name, minutes, kcal }
 StrengthSession  { id, date, name, minutes, kcal, exercises: [{ id, name, sets: [{ reps, kg }] }], at }
+StrengthTemplate { id, name, exercises: [{ id, name, sets: [{ reps, kg }] }], createdAt, at }
 Weight           { date, kg, profileBefore? }
 Water            { date, ml }
 Fast             { id, start, end?, goalHours }
@@ -536,7 +573,7 @@ Profile          { sex, age, heightCm, weightKg, activity, goal, rateKgPerWeek, 
 Settings         { profile, manual, manualTargets, habits: { waterMl, fastHours, netCarbs,
                    exerciseCredit, mealSplit, budgetMode }, coach: { status, restrictions,
                    medicalCaution, overrides, review?: { week, code, decision, basis? } } }
-State            { version, entries, workouts, weights, water, fasts, strength,
+State            { version, entries, workouts, weights, water, fasts, strength, templates,
                    measurements, vitals, notes, plan, barcodes, plates, favorites,
                    customFoods, recipes, portions, lastExportAt, settings, onboarded }
 ```
@@ -582,11 +619,11 @@ The service worker fetches the shell from the network when it can and falls back
 installed copy; a new build installs a new versioned cache, so open pages keep the chunks
 they started with. The fallback decoder is a
 bundled local chunk fetched on demand and never uploads camera frames. There is no account.
-Food-coach restrictions, local ingredient tags, weekly review decisions and the
-medical-caution flag stay on this device and are omitted from JSON backups and merges. They
-are not included in the CSV journal either.
-Export is the backup; clearing
-site data deletes everything.
+Food-coach restrictions, local ingredient tags, recipe coach confirmations, weekly review
+decisions and the medical-caution flag stay on this device and are omitted from JSON backups
+and merges. They are not included in the CSV journal either.
+A folder backup is optional and stays local; the
+manual export is the fallback. Clearing site data deletes everything.
 
 ## Known limits and next steps
 
@@ -648,8 +685,10 @@ native `BarcodeDetector`). A brand-new device with no connection cannot load the
 has visited once.
 
 **Where is my data?** In this browser's IndexedDB, with a synchronous `localStorage` mirror
-for warm starts and crash recovery. Clearing site data deletes it. Use **Settings → Export
-JSON** and keep the file somewhere else; that export is the backup.
+for warm starts and crash recovery. Clearing site data deletes it. In **Settings → Data** you
+can choose a local folder once and Fuel will write a dated JSON file there after changes. If
+folder access is unavailable or fails, use **Settings → Export JSON** and keep the file
+somewhere else; the manual export is the fallback and works in every browser.
 
 **Why only 448 foods?** The table is a curated set of common whole foods at per-100 g values.
 It is intentionally not a branded catalog: that would require a network product database and
@@ -681,15 +720,19 @@ for the measured numbers.
 - `.github/workflows/ci.yml` runs `npm ci`, the production build and the full test suite on
   every push and pull request.
 - `npm run build` — TypeScript strict type-check plus production build.
-- `npm test` — 279 tests / 1,675 assertions covering date-key arithmetic, target maths, unit
+- `npm test` — 321 tests / 1,845 assertions across 28 files, covering date-key arithmetic, target maths, unit
   round-trips, weight-trend rules and profile-weight restoration, recipe nutrition and
   portions, entry-snapshot scaling, import sanitisation, merge-import conflict rules,
   search ranking, typo and synonym recall, per-meal and rolling-week maths (including
   training-credited weekly targets), full plate snapshots and logging, portion memory after
-  edits, Epley 1RM, per-nutrient micro coverage, optional micro scaling and CSV alignment,
+  edits, Epley 1RM, per-exercise history windows, top-set ties, best session estimates,
+  exercise-only volume, bodyweight rows and trend, per-nutrient micro coverage, optional
+  micro scaling and CSV alignment,
   v2 migration, routines (save, copy independence, rename, recency, delete, sanitise, merge
   import and the 100 cap), plate rounding in metric, microplate and imperial racks with
-  shortfall reporting and a microplate dead-end case,
+  shortfall reporting and a microplate dead-end case, equipment coverage and id/name
+  resolution, barbell-only plate controls, total dumbbell labels, bodyweight added-load
+  labels, cable/machine and custom-move gates,
   warm-up ramp order and duplicates, routine check-in latest and previous final sets,
   id/name matching, same-day order and empty rows, weekly sets by muscle with window edges
   and unknown exercises, tracker CSV parsing (quoted commas, BOM/CRLF, comma or semicolon, several date
@@ -699,10 +742,14 @@ for the measured numbers.
   validation, link replacement and cleanup, scanner permission denial, known and unknown
   detections, lazy fallback loading, camera setup failure and teardown with mocked
   BarcodeDetector/media stream, planned-recipe shopping and dangling-plan cleanup,
-  strength volume/burn and bodyweight bests, measurement replacement, custom-food deletion
+  strength volume/burn and bodyweight bests, in-place editing of saved workouts and routines
+  (id and order kept, burn re-priced only when minutes change, empty edits refused), the Train
+  Edit-to-save flow for both record types, measurement replacement, custom-food deletion
   safety, the maintenance estimate's thin-data guards, the CSV journal's cardio rows and
   formula neutralisation, a short weigh-in gap normalised to a weekly rate, backup age from
-  an export or the first log, goal projection and its refusals, portion memory and usual-food
+  an export or the first log, automatic backup naming, folder writes, failed-write abort and
+  silent-commit wake-ups, local coach-data omission from backups, silent export marks,
+  goal projection and its refusals, portion memory and usual-food
   ranking, migration of portions/last export/goal weight, the expanded table's unique ids
   and household portions, and all eight insight rules with their sample guards and order.
   New coach coverage includes the 448-food single/composite coverage gate, unknown and
@@ -776,6 +823,9 @@ for the measured numbers.
 - Offline reload was exercised by stopping the server on a local `dist/` preview and by the
   service-worker tests; the hosted origins were not taken offline, so the live offline page
   is covered only by those checks.
+- Current `main` (unreleased): the production build and strict type check pass, and `npm test`
+  reports 321 tests / 1,845 assertions across 28 files. The training-edit commit was also
+  typechecked and tested in a clean worktree before it was pushed.
 - Release 2.2.0 live checks: the production build and the strict type check pass locally,
   and all 279 tests pass. The 22 files the offline app reads now total 467 KB (467,234
   bytes); startup JS is 161.8 KB. Both deployed origins serve 2.2.0; the live Settings page
@@ -794,3 +844,8 @@ system print dialog and paper output, custom-food edit/delete confirmation, meas
 delete, iOS Safari install, an import of an externally edited file through a real file
 picker, and screen-reader traversal. The CSV contents themselves are covered by a test,
 including cardio and spreadsheet-formula neutralisation.
+
+## License
+
+MIT. See [LICENSE](LICENSE). You may use, change and share the code with the copyright
+notice. The data you log remains on your device under your control.
