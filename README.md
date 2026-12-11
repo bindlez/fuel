@@ -30,21 +30,20 @@ No account. No server. No analytics. No spinners. Your diary is local data, not 
 
 | Item | Detail |
 | --- | --- |
-| **Status** | v2.2.0 is live. Newer work is on `main` but is not deployed yet. |
+| **Status** | v2.3.0 is live on both sites since 2026-12-11. |
 | **Stack** | Vite 7, strict TypeScript, vanilla DOM and IndexedDB |
 | **Data** | Local only: no account, server, analytics or cloud sync |
 | **License** | [MIT](LICENSE) |
 
-## What's new in `main`
+## What's new in 2.3.0
 
-The live sites still serve v2.2.0. `main` adds four unreleased features: in-place editing of
-saved workouts and routines, automatic local backup, equipment-aware strength logging and
-per-exercise history. The full list is below; the [changelog](CHANGELOG.md) has the release
-notes. The working tree is not published automatically; a release is deployed from `dist/`.
+v2.3.0 is live. It adds four features: in-place editing of saved workouts and routines,
+automatic local backup, equipment-aware strength logging and per-exercise history. The full
+list is below; the [changelog](CHANGELOG.md) has the release notes.
 
 ## Contents
 
-- [What's new in main](#whats-new-in-main)
+- [What's new in 2.3.0](#whats-new-in-230)
 - [What it does](#what-it-does)
 - [Screens](#screens)
 - [How Fuel was made](#how-fuel-was-made)
@@ -823,9 +822,12 @@ for the measured numbers.
 - Offline reload was exercised by stopping the server on a local `dist/` preview and by the
   service-worker tests; the hosted origins were not taken offline, so the live offline page
   is covered only by those checks.
-- Current `main` (unreleased): the production build and strict type check pass, and `npm test`
-  reports 321 tests / 1,845 assertions across 28 files. The training-edit commit was also
-  typechecked and tested in a clean worktree before it was pushed.
+- Release 2.3.0 live checks: the production build, strict type check and benchmark pass, and
+  `npm test` reports 321 tests / 1,845 assertions across 28 files. Startup JS is 165.3 KB
+  (53.3 KB gzip). The preview and production deployments serve the same build
+  (`index-D_93fWU4.js`, cache `fuel-29d72358dc`). The live Settings page shows v2.3.0, the
+  `#settings` deep link renders, a missing asset returns 404 and the service worker installs.
+  The host's Cloudflare beacon is blocked by the app's CSP.
 - Release 2.2.0 live checks: the production build and the strict type check pass locally,
   and all 279 tests pass. The 22 files the offline app reads now total 467 KB (467,234
   bytes); startup JS is 161.8 KB. Both deployed origins serve 2.2.0; the live Settings page

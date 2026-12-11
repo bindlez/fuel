@@ -1,2 +1,2 @@
 /** User-visible release version. Keep package.json in step with this value. */
-export const APP_VERSION = '2.2.0';
+export const APP_VERSION = '2.3.0';

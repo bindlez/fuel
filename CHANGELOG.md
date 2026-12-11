@@ -5,7 +5,11 @@ cache name is derived from the build, so every deploy gets its own cache without
 
 This changelog starts at 2.1.1; earlier tags are available in git history.
 
-## Unreleased
+## 2.3.0 — 2026-12-11
+
+A training-control and data-safety release. The stored data shape does not change; existing
+exports and local diaries remain compatible. The exercise library now records equipment,
+which changes the strength form and volume maths but not the saved session records.
 
 ### Added
 
@@ -31,6 +35,13 @@ This changelog starts at 2.1.1; earlier tags are available in git history.
   estimated 1RM and the exercise's volume, with a small trend line. A picker includes every
   logged exercise, including bodyweight moves. Imported or sample sessions with a local
   exercise id join the same lift by name. No new data is stored; the view uses saved sessions.
+
+### Changed
+
+- The release version is 2.3.0. The service-worker cache name is still derived from the build.
+- Tests grew by 42 to 321 across 28 files, covering training edit, automatic backup,
+  equipment-aware strength logging, lift history and their sheets.
+- README, the user guide and the changelog describe the four new features.
 
 ## 2.2.0 — 2026-12-10
 

@@ -381,7 +381,7 @@ timing.
 
 ## Testing and release
 
-The test suite is **279 tests / 1,675 assertions** across 21 files, using Bun's test runner
+The test suite is **321 tests / 1,845 assertions** across 28 files, using Bun's test runner
 and happy-dom. It covers:
 
 - date arithmetic and local-time keys,
@@ -395,6 +395,9 @@ and happy-dom. It covers:
 - plan/shopping-list maths and dangling plans,
 - strength volume, personal bests and rest maths,
 - routines, plate rounding, warm-up ramps, routine check-ins and weekly sets by muscle,
+- in-place edits of saved workouts and routines,
+- automatic backup files, folder failures and portable export parity,
+- equipment-aware strength loads and per-exercise lift history,
 - tracker CSV parsing and idempotent re-import,
 - coach coverage, safety, fail-closed rules and weekly review,
 - service-worker cache naming, built output and Sites headers.
@@ -421,13 +424,11 @@ These are deliberate next steps, not missing pieces that were forgotten:
 1. **An optional sync layer with the same local-first guarantees.** End-to-end encrypted,
    exportable, and off by default. It would need a real key-management story, not just a
    database table.
-2. **A larger local food index.** The search already handles 10,000 foods in 0.14 ms, but a
+2. **A larger local food index.** The search already handles 10,000 foods in 0.12 ms, but a
    million-row table would want a real trigram/trie index and a paged UI.
 3. **A native wrapper.** Tauri 2 or Capacitor could ship the same build with a better install
    story and camera permissions, without changing the data model.
-4. **A CSV import path.** Today CSV is an export only. Import needs a column-mapping UI and a
-   validation story before it is safe.
-5. **More verified platforms.** Live camera detection, the real ZXing decoder, iOS install and
+4. **More verified platforms.** Live camera detection, the real ZXing decoder, iOS install and
    screen-reader traversal remain unverified in the development host.
 
 None of those require changing the core promise. That is the test of the architecture: the
