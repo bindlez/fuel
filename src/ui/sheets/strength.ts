@@ -1,4 +1,11 @@
-import { EXERCISES, EXERCISE_BY_ID, type Exercise } from '../../data/exercises';
+import {
+  EXERCISES,
+  EXERCISE_BY_ID,
+  equipmentLabel,
+  exerciseEquipment,
+  type Equipment,
+  type Exercise,
+} from '../../data/exercises';
 import { dayLabel, todayKey } from '../../lib/date';
 import { escapeHtml, kgToLb } from '../../lib/format';
 import {
@@ -39,6 +46,34 @@ function heaviestSet(exercise: StrengthExercise): number {
   let best = 0;
   for (const set of exercise.sets) if (set.kg > best) best = set.kg;
   return best;
+}
+
+interface LoadPresentation {
+  column: string;
+  aria: string;
+  note: string;
+}
+
+/**
+ * One owner for the weight column, its accessible name and its explanation.
+ * Stored kg is the total load, so volume and 1RM stay correct for a dumbbell pair.
+ */
+function loadPresentation(equipment: Equipment | null, editingRoutine: boolean): LoadPresentation {
+  if (equipment === 'dumbbell') {
+    return {
+      column: 'kg total',
+      aria: 'total kilograms',
+      note: 'Dumbbell load is the total weight in your hands. Two 20 kg dumbbells = 40 kg.',
+    };
+  }
+  if (equipment === 'bodyweight') {
+    return {
+      column: 'added kg',
+      aria: 'added kilograms',
+      note: 'Bodyweight move. Enter added load only; leave 0 for none.',
+    };
+  }
+  return { column: editingRoutine ? 'Target kg' : 'kg', aria: 'kilograms', note: '' };
 }
 
 export function openStrengthSheet(options?: {
@@ -120,7 +155,7 @@ export function openStrengthSheet(options?: {
 
   function platePanelMarkup(index: number): string {
     const exercise = exercises[index];
-    if (!exercise) return '';
+    if (!exercise || exerciseEquipment(exercise) !== 'barbell') return '';
     const setup = setupFor();
     const target = targetFor(index);
     const result = plateBreakdown(target, setup);
@@ -213,13 +248,17 @@ export function openStrengthSheet(options?: {
       return;
     }
     list.innerHTML = exercises
-      .map(
-        (exercise, exerciseIndex) => `
+      .map((exercise, exerciseIndex) => {
+        const equipment = exerciseEquipment(exercise);
+        const equipmentName = equipmentLabel(equipment);
+        const load = loadPresentation(equipment, Boolean(editingRoutine));
+        const barbell = equipment === 'barbell';
+        return `
         <section class="strength-block">
           <div class="strength-block__head">
             <div>
               <h3 class="strength-block__title">${escapeHtml(exercise.name)}</h3>
-              <span class="strength-block__meta">${exercise.sets.length} ${exercise.sets.length === 1 ? 'set' : 'sets'}</span>
+              <span class="strength-block__meta">${exercise.sets.length} ${exercise.sets.length === 1 ? 'set' : 'sets'}${equipmentName ? ` · ${escapeHtml(equipmentName)}` : ''}</span>
             </div>
             <div class="strength-block__actions">
               ${
@@ -232,13 +271,13 @@ export function openStrengthSheet(options?: {
             </div>
           </div>
           <div class="strength-sets ${editingRoutine ? 'strength-sets--targets' : ''}">
-            <div class="strength-sets__labels"><span>Set</span><span>${editingRoutine ? 'Target kg' : 'kg'}</span><span>${editingRoutine ? 'Target reps' : 'reps'}</span>${editingRoutine ? '' : '<span></span>'}<span></span></div>
+            <div class="strength-sets__labels"><span>Set</span><span>${load.column}</span><span>${editingRoutine ? 'Target reps' : 'reps'}</span>${editingRoutine ? '' : '<span></span>'}<span></span></div>
             ${exercise.sets
               .map(
                 (set, setIndex) => `
                 <div class="strength-set">
                   <span class="strength-set__n">${setIndex + 1}</span>
-                  <input class="strength-set__input" type="number" inputmode="decimal" min="0" max="1000" step="0.5" value="${set.kg}" data-ex="${exerciseIndex}" data-set="${setIndex}" data-field="kg" aria-label="${escapeHtml(exercise.name)} set ${setIndex + 1} ${editingRoutine ? 'target ' : ''}kilograms" />
+                  <input class="strength-set__input" type="number" inputmode="decimal" min="0" max="1000" step="0.5" value="${set.kg}" data-ex="${exerciseIndex}" data-set="${setIndex}" data-field="kg" aria-label="${escapeHtml(exercise.name)} set ${setIndex + 1} ${editingRoutine ? 'target ' : ''}${load.aria}" />
                   <input class="strength-set__input" type="number" inputmode="numeric" min="0" max="1000" step="1" value="${set.reps}" data-ex="${exerciseIndex}" data-set="${setIndex}" data-field="reps" aria-label="${escapeHtml(exercise.name)} set ${setIndex + 1} ${editingRoutine ? 'target ' : ''}reps" />
                   ${
                     editingRoutine
@@ -250,13 +289,18 @@ export function openStrengthSheet(options?: {
               )
               .join('')}
           </div>
+          ${load.note ? `<p class="fine fine--dim strength-block__load">${load.note}</p>` : ''}
           <div class="row row--wrap">
             <button class="linkbtn strength-block__add" type="button" data-add-set="${exerciseIndex}">${icon('plus', 14)} Add set</button>
-            <button class="linkbtn" type="button" data-plates-ex="${exerciseIndex}" aria-expanded="${plateOpen === exerciseIndex}">Plates &amp; warm-up</button>
+            ${
+              barbell
+                ? `<button class="linkbtn" type="button" data-plates-ex="${exerciseIndex}" aria-expanded="${plateOpen === exerciseIndex}">Plates &amp; warm-up</button>`
+                : ''
+            }
           </div>
-          ${plateOpen === exerciseIndex ? platePanelMarkup(exerciseIndex) : ''}
-        </section>`
-      )
+          ${plateOpen === exerciseIndex && barbell ? platePanelMarkup(exerciseIndex) : ''}
+        </section>`;
+      })
       .join('');
   }
 

@@ -364,6 +364,7 @@ export function emptyState(): AppState {
 
 let state: AppState = emptyState();
 const listeners = new Set<() => void>();
+const commitListeners = new Set<() => void>();
 
 export function getState(): AppState {
   return state;
@@ -374,11 +375,21 @@ export function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+/**
+ * Every committed state change, including silent ones that deliberately skip
+ * a view render. Background work such as the automatic backup uses this.
+ */
+export function subscribeCommits(listener: () => void): () => void {
+  commitListeners.add(listener);
+  return () => commitListeners.delete(listener);
+}
+
 function commit(options?: { silent?: boolean }): void {
   boostsCache = null;
   state.savedAt = Date.now();
   state.clean = true;
   save(state);
+  for (const listener of commitListeners) listener();
   if (!options?.silent) for (const listener of listeners) listener();
 }
 
@@ -2111,9 +2122,9 @@ export function logPlate(id: string, date: string, meal: Meal): Entry[] {
 }
 
 /** Record that the diary has been exported, so the backup nudge can clear. */
-export function markExported(): void {
+export function markExported(options?: { silent?: boolean }): void {
   state.lastExportAt = Date.now();
-  commit();
+  commit({ silent: options?.silent });
 }
 
 /** Weight change across the last 7 days of logs. */

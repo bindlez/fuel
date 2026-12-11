@@ -1,45 +1,94 @@
 /** A compact strength library: enough to log real sessions without a catalogue. */
 
 export type MuscleGroup = 'Chest' | 'Back' | 'Shoulders' | 'Arms' | 'Legs' | 'Core' | 'Glutes';
+export type Equipment = 'barbell' | 'dumbbell' | 'cable' | 'machine' | 'bodyweight';
 
 export interface Exercise {
   id: string;
   name: string;
   group: MuscleGroup;
+  equipment: Equipment;
 }
 
 export const EXERCISES: Exercise[] = [
-  { id: 'bench-press', name: 'Bench press', group: 'Chest' },
-  { id: 'incline-press', name: 'Incline dumbbell press', group: 'Chest' },
-  { id: 'push-up', name: 'Push-up', group: 'Chest' },
-  { id: 'cable-fly', name: 'Cable fly', group: 'Chest' },
-  { id: 'deadlift', name: 'Deadlift', group: 'Back' },
-  { id: 'barbell-row', name: 'Barbell row', group: 'Back' },
-  { id: 'lat-pulldown', name: 'Lat pulldown', group: 'Back' },
-  { id: 'pull-up', name: 'Pull-up', group: 'Back' },
-  { id: 'seated-row', name: 'Seated cable row', group: 'Back' },
-  { id: 'overhead-press', name: 'Overhead press', group: 'Shoulders' },
-  { id: 'lateral-raise', name: 'Lateral raise', group: 'Shoulders' },
-  { id: 'face-pull', name: 'Face pull', group: 'Shoulders' },
-  { id: 'bicep-curl', name: 'Bicep curl', group: 'Arms' },
-  { id: 'tricep-pushdown', name: 'Tricep pushdown', group: 'Arms' },
-  { id: 'hammer-curl', name: 'Hammer curl', group: 'Arms' },
-  { id: 'back-squat', name: 'Back squat', group: 'Legs' },
-  { id: 'front-squat', name: 'Front squat', group: 'Legs' },
-  { id: 'leg-press', name: 'Leg press', group: 'Legs' },
-  { id: 'romanian-deadlift', name: 'Romanian deadlift', group: 'Legs' },
-  { id: 'leg-curl', name: 'Leg curl', group: 'Legs' },
-  { id: 'calf-raise', name: 'Calf raise', group: 'Legs' },
-  { id: 'hip-thrust', name: 'Hip thrust', group: 'Glutes' },
-  { id: 'bulgarian-split-squat', name: 'Bulgarian split squat', group: 'Glutes' },
-  { id: 'plank', name: 'Plank', group: 'Core' },
-  { id: 'hanging-leg-raise', name: 'Hanging leg raise', group: 'Core' },
-  { id: 'cable-crunch', name: 'Cable crunch', group: 'Core' },
+  { id: 'bench-press', name: 'Bench press', group: 'Chest', equipment: 'barbell' },
+  { id: 'incline-press', name: 'Incline dumbbell press', group: 'Chest', equipment: 'dumbbell' },
+  { id: 'push-up', name: 'Push-up', group: 'Chest', equipment: 'bodyweight' },
+  { id: 'cable-fly', name: 'Cable fly', group: 'Chest', equipment: 'cable' },
+  { id: 'deadlift', name: 'Deadlift', group: 'Back', equipment: 'barbell' },
+  { id: 'barbell-row', name: 'Barbell row', group: 'Back', equipment: 'barbell' },
+  { id: 'lat-pulldown', name: 'Lat pulldown', group: 'Back', equipment: 'cable' },
+  { id: 'pull-up', name: 'Pull-up', group: 'Back', equipment: 'bodyweight' },
+  { id: 'seated-row', name: 'Seated cable row', group: 'Back', equipment: 'cable' },
+  { id: 'overhead-press', name: 'Overhead press', group: 'Shoulders', equipment: 'barbell' },
+  { id: 'lateral-raise', name: 'Lateral raise', group: 'Shoulders', equipment: 'dumbbell' },
+  { id: 'face-pull', name: 'Face pull', group: 'Shoulders', equipment: 'cable' },
+  { id: 'bicep-curl', name: 'Bicep curl', group: 'Arms', equipment: 'dumbbell' },
+  { id: 'tricep-pushdown', name: 'Tricep pushdown', group: 'Arms', equipment: 'cable' },
+  { id: 'hammer-curl', name: 'Hammer curl', group: 'Arms', equipment: 'dumbbell' },
+  { id: 'back-squat', name: 'Back squat', group: 'Legs', equipment: 'barbell' },
+  { id: 'front-squat', name: 'Front squat', group: 'Legs', equipment: 'barbell' },
+  { id: 'leg-press', name: 'Leg press', group: 'Legs', equipment: 'machine' },
+  { id: 'romanian-deadlift', name: 'Romanian deadlift', group: 'Legs', equipment: 'barbell' },
+  { id: 'leg-curl', name: 'Leg curl', group: 'Legs', equipment: 'machine' },
+  { id: 'calf-raise', name: 'Calf raise', group: 'Legs', equipment: 'machine' },
+  { id: 'hip-thrust', name: 'Hip thrust', group: 'Glutes', equipment: 'barbell' },
+  { id: 'bulgarian-split-squat', name: 'Bulgarian split squat', group: 'Glutes', equipment: 'dumbbell' },
+  { id: 'plank', name: 'Plank', group: 'Core', equipment: 'bodyweight' },
+  { id: 'hanging-leg-raise', name: 'Hanging leg raise', group: 'Core', equipment: 'bodyweight' },
+  { id: 'cable-crunch', name: 'Cable crunch', group: 'Core', equipment: 'cable' },
 ];
+
+export const EQUIPMENT_LABELS: Record<Equipment, string> = {
+  barbell: 'Barbell',
+  dumbbell: 'Dumbbell',
+  cable: 'Cable',
+  machine: 'Machine',
+  bodyweight: 'Bodyweight',
+};
 
 export const EXERCISE_BY_ID: Map<string, Exercise> = new Map(
   EXERCISES.map((exercise) => [exercise.id, exercise])
 );
+
+function normaliseExerciseName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+const EXERCISE_BY_NAME = new Map(
+  EXERCISES.map((exercise) => [normaliseExerciseName(exercise.name), exercise])
+);
+
+/** Resolve a library entry by its stable id, then by a normalised name. */
+export function resolveLibraryExercise(exercise: { id?: string; name: string }): Exercise | undefined {
+  const id = typeof exercise.id === 'string' ? exercise.id.trim() : '';
+  const knownById = id ? EXERCISE_BY_ID.get(id) : undefined;
+  if (knownById) return knownById;
+  const name = typeof exercise.name === 'string' ? normaliseExerciseName(exercise.name) : '';
+  return name ? EXERCISE_BY_NAME.get(name) : undefined;
+}
+
+/** The library's equipment, linked the same way as history: id first, then name. */
+export function exerciseEquipment(exercise: { id?: string; name: string }): Equipment | null {
+  return resolveLibraryExercise(exercise)?.equipment ?? null;
+}
+
+export function equipmentLabel(equipment: Equipment | null): string {
+  return equipment ? EQUIPMENT_LABELS[equipment] : '';
+}
+
+/**
+ * The stable link for one lift across sessions. A library id or name wins, so
+ * imported sessions with a local id still join the library lift. Custom
+ * exercises fall back to their normalised name. This mirrors the id-or-name
+ * matching used by routine check-in.
+ */
+export function exerciseIdentityKey(exercise: { id?: string; name: string }): string {
+  const known = resolveLibraryExercise(exercise);
+  if (known) return `id:${known.id}`;
+  const name = typeof exercise.name === 'string' ? normaliseExerciseName(exercise.name) : '';
+  return `name:${name}`;
+}
 
 export interface ExerciseBest {
   exerciseId: string;
@@ -56,15 +105,16 @@ export function personalBests(
   const best = new Map<string, ExerciseBest>();
   for (const session of sessions) {
     for (const exercise of session.exercises) {
+      const key = exerciseIdentityKey(exercise);
       for (const set of exercise.sets) {
         if (!Number.isFinite(set.kg) || !Number.isFinite(set.reps) || set.reps <= 0 || set.kg <= 0) continue;
-        const current = best.get(exercise.id);
+        const current = best.get(key);
         if (
           !current ||
           set.kg > current.weightKg ||
           (set.kg === current.weightKg && set.reps > current.reps)
         ) {
-          best.set(exercise.id, {
+          best.set(key, {
             exerciseId: exercise.id,
             name: exercise.name,
             weightKg: set.kg,

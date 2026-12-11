@@ -1,4 +1,4 @@
-import { todayKey } from '../lib/date';
+import { toKey, todayKey } from '../lib/date';
 import {
   clearEntries,
   coachSafety,
@@ -14,6 +14,17 @@ import {
 } from '../lib/store';
 import { backupAge } from '../lib/backup';
 import { exportCsv, exportJson } from '../lib/export';
+import {
+  autoBackupStatus,
+  backupFileName,
+  backupNow,
+  chooseAutoBackupFolder,
+  initAutoBackup,
+  reconnectAutoBackup,
+  stopAutoBackup,
+  subscribeAutoBackup,
+  type AutoBackupStatus,
+} from '../lib/auto-backup';
 import {
   persistenceStatus,
   requestPersistence,
@@ -37,6 +48,8 @@ import {
   parseBackup,
 } from '../lib/backup-import';
 
+let stopAutoStatus: (() => void) | null = null;
+
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
   if (bytes < 1_000_000) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -58,6 +71,167 @@ function backupLine(lastExportAt: number, entries: { date: string }[]): string {
         : `Last backup ${age.days} days ago.`;
   }
   return `Never backed up. Your diary started ${age.days} ${age.days === 1 ? 'day' : 'days'} ago and lives only on this device.`;
+}
+
+function autoBackupWhen(at: number | null): string {
+  if (!at) return 'No automatic backup written yet.';
+  const date = new Date(at);
+  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return toKey(date) === todayKey()
+    ? `Last automatic backup today at ${time}.`
+    : `Last automatic backup on ${date.toLocaleDateString([], { day: 'numeric', month: 'short' })} at ${time}.`;
+}
+
+function autoBackupMarkup(auto: AutoBackupStatus): string {
+  const file = backupFileName();
+  const head = (label: string, stateClass: string): string => `
+    <div class="auto-backup__head">
+      <b>Automatic backup</b>
+      <span class="auto-backup__state ${stateClass}">${label}</span>
+    </div>`;
+
+  if (!auto.supported) {
+    return `
+      <div class="auto-backup" id="auto-backup">
+        ${head('Off', 'is-off')}
+        <p class="fine fine--warn">This browser cannot write to a folder. Use Export JSON after changes.</p>
+      </div>`;
+  }
+
+  if (!auto.initialized) {
+    return `
+      <div class="auto-backup" id="auto-backup">
+        ${head('Checking…', 'is-off')}
+        <p class="fine fine--dim">Checking for a saved backup folder…</p>
+      </div>`;
+  }
+
+  if (!auto.folderName) {
+    return `
+      <div class="auto-backup" id="auto-backup">
+        ${head('Off', 'is-off')}
+        <p class="fine">Choose a folder once. Fuel writes <code>${escapeHtml(file)}</code> there after each change. It replaces that day's file; older days stay. Fuel does not upload it.</p>
+        <button class="btn btn--ghost btn--block" type="button" id="auto-backup-choose">
+          ${icon('download', 16)} Choose backup folder
+        </button>
+        <p class="fine fine--dim">If folder access is unavailable, Export JSON is the manual fallback.</p>
+      </div>`;
+  }
+
+  const paused = auto.permission !== 'granted';
+  const remembered = auto.remembered
+    ? ''
+    : `<p class="fine fine--warn">This browser could not remember the folder. You may need to choose it again after a reload.</p>`;
+  const access = paused
+    ? `<p class="fine fine--warn">Folder access needs a reconnect before Fuel can write again.</p>`
+    : '';
+  const error = auto.error ? `<p class="fine fine--warn">${escapeHtml(auto.error)}</p>` : '';
+  const actions = paused
+    ? `<div class="auto-backup__actions">
+         <button class="btn btn--ghost" type="button" id="auto-backup-reconnect">Reconnect folder</button>
+         <button class="btn btn--ghost" type="button" id="auto-backup-change">Change folder</button>
+       </div>`
+    : `<div class="auto-backup__actions">
+         <button class="btn btn--ghost" type="button" id="auto-backup-now" ${auto.saving ? 'disabled' : ''}>${auto.saving ? 'Backing up…' : 'Back up now'}</button>
+         <button class="btn btn--ghost" type="button" id="auto-backup-change">Change folder</button>
+       </div>`;
+
+  return `
+    <div class="auto-backup" id="auto-backup">
+      ${head(paused ? 'Access needed' : 'On', paused ? 'is-paused' : 'is-on')}
+      <p class="auto-backup__folder">
+        <b>${escapeHtml(auto.folderName)}</b>
+        <span>${escapeHtml(file)}</span>
+      </p>
+      <p class="fine fine--dim">${autoBackupWhen(auto.lastAt)}${auto.saving ? ' Writing now…' : ''}</p>
+      <p class="fine fine--dim">After a change Fuel replaces today's file. Files from earlier days stay.</p>
+      ${remembered}
+      ${access}
+      ${error}
+      ${actions}
+      <button class="btn btn--ghost btn--danger-text btn--block" type="button" id="auto-backup-stop">Stop automatic backup</button>
+      <p class="fine fine--dim">If this folder cannot be written, use Export JSON as the manual fallback.</p>
+    </div>`;
+}
+
+function repaintBackupLine(host: HTMLElement): void {
+  const line = host.querySelector<HTMLElement>('#backup-age');
+  if (!line) return;
+  const state = getState();
+  line.textContent = backupLine(state.lastExportAt, state.entries);
+  line.classList.toggle('fine--warn', !state.lastExportAt);
+}
+
+function repaintAutoBackupCard(host: HTMLElement): void {
+  const current = host.querySelector('#auto-backup');
+  if (!current) return;
+  const template = document.createElement('div');
+  template.innerHTML = autoBackupMarkup(autoBackupStatus());
+  const next = template.firstElementChild;
+  if (!next) return;
+  current.replaceWith(next);
+  bindAutoBackupActions(host);
+}
+
+function bindAutoBackupActions(host: HTMLElement): void {
+  host.querySelector('#auto-backup-choose')?.addEventListener('click', () => {
+    void chooseBackupFolder(host);
+  });
+  host.querySelector('#auto-backup-change')?.addEventListener('click', () => {
+    void chooseBackupFolder(host);
+  });
+  host.querySelector('#auto-backup-reconnect')?.addEventListener('click', () => {
+    void reconnectBackup(host);
+  });
+  host.querySelector('#auto-backup-now')?.addEventListener('click', () => {
+    void backupNowFromSettings(host);
+  });
+  host.querySelector('#auto-backup-stop')?.addEventListener('click', () => {
+    void stopBackup(host);
+  });
+}
+
+async function chooseBackupFolder(host: HTMLElement): Promise<void> {
+  const result = await chooseAutoBackupFolder();
+  if (result.reason === 'cancelled') return;
+  repaintAutoBackupCard(host);
+  repaintBackupLine(host);
+  const status = autoBackupStatus();
+  if (result.ok) {
+    toast(status.remembered ? 'Automatic backup on' : 'Automatic backup on for this visit');
+  } else if (result.reason === 'unsupported') {
+    toast('This browser cannot write to a folder');
+  } else if (result.reason === 'denied') {
+    toast('Folder access was not granted');
+  } else {
+    toast(status.error ?? 'Could not write the backup');
+  }
+}
+
+async function reconnectBackup(host: HTMLElement): Promise<void> {
+  const ok = await reconnectAutoBackup();
+  repaintAutoBackupCard(host);
+  repaintBackupLine(host);
+  toast(ok ? 'Automatic backup connected' : autoBackupStatus().error ?? 'Folder access was not granted');
+}
+
+async function backupNowFromSettings(host: HTMLElement): Promise<void> {
+  const button = host.querySelector<HTMLButtonElement>('#auto-backup-now');
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Backing up…';
+  }
+  const ok = await backupNow();
+  repaintAutoBackupCard(host);
+  repaintBackupLine(host);
+  toast(ok ? 'Backup written to the folder' : autoBackupStatus().error ?? 'Could not write the backup');
+}
+
+async function stopBackup(host: HTMLElement): Promise<void> {
+  await stopAutoBackup();
+  repaintAutoBackupCard(host);
+  repaintBackupLine(host);
+  toast('Automatic backup off');
 }
 
 function importData(): void {
@@ -145,7 +319,10 @@ function importData(): void {
 }
 
 export function renderSettings(host: HTMLElement): void {
+  stopAutoStatus?.();
+  stopAutoStatus = null;
   const state = getState();
+  const auto = autoBackupStatus();
   const manual = state.settings.manual;
   const current = targets();
   const perf = perfSummary();
@@ -284,6 +461,7 @@ export function renderSettings(host: HTMLElement): void {
 
     <section class="card" aria-label="Data">
       <div class="card__head"><h2 class="card__title">Data</h2><span class="card__meta">on this device only</span></div>
+      ${autoBackupMarkup(auto)}
       <div class="settings-actions">
         <button class="btn btn--ghost" type="button" id="export">${icon('download', 16)} Export JSON</button>
         <button class="btn btn--ghost" type="button" id="export-csv">${icon('download', 16)} Export CSV</button>
@@ -292,9 +470,10 @@ export function renderSettings(host: HTMLElement): void {
         <button class="btn btn--ghost" type="button" id="sample">Load sample day</button>
         <button class="btn btn--ghost btn--danger-text" type="button" id="erase">${icon('trash', 16)} Erase entries</button>
       </div>
-      <p class="fine ${state.lastExportAt ? '' : 'fine--warn'}">${escapeHtml(backup)}</p>
+      <p class="fine ${state.lastExportAt ? '' : 'fine--warn'}" id="backup-age">${escapeHtml(backup)}</p>
       <p class="fine fine--dim">
-        No account exists, so this file is your backup and your portability. Import it on any
+        No account exists. Automatic backup writes to the folder you choose. If it is off or
+        cannot write, Export JSON is the manual fallback and your portability. Import it on any
         device to pick up where you left off. A MyFitnessPal or Cronometer diary CSV also
         imports as meal entries, read on this device only.
       </p>
@@ -332,6 +511,27 @@ export function renderSettings(host: HTMLElement): void {
     </section>
 
     <p class="fine fine--dim page-note">Fuel v${APP_VERSION} · ${entryCount} ${entryCount === 1 ? 'entry' : 'entries'} · ${recipeCount} ${recipeCount === 1 ? 'recipe' : 'recipes'} · ${customCount} custom ${customCount === 1 ? 'food' : 'foods'} stored</p>`;
+
+  bindAutoBackupActions(host);
+  if (host.querySelector('#auto-backup')) {
+    stopAutoStatus = subscribeAutoBackup(() => {
+      if (!host.querySelector('#auto-backup')) {
+        stopAutoStatus?.();
+        stopAutoStatus = null;
+        return;
+      }
+      repaintAutoBackupCard(host);
+      repaintBackupLine(host);
+    });
+  }
+  if (auto.supported && !auto.initialized) {
+    void initAutoBackup()
+      .then(() => {
+        repaintAutoBackupCard(host);
+        repaintBackupLine(host);
+      })
+      .catch(() => undefined);
+  }
 
   const summaryHost = host.querySelector<HTMLElement>('#targets-summary');
   const refreshSummary = () => {

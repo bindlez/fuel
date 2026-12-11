@@ -13,6 +13,24 @@ This changelog starts at 2.1.1; earlier tags are available in git history.
   exercises, sets or order. The edit replaces that workout and keeps its id and saved order;
   its burn changes only when the minutes change. Open a routine to change its exercises,
   order and target sets; its id and last-used time stay the same.
+- **Automatic local backup.** Choose a backup folder once in Settings → Data. After a change,
+  Fuel writes or replaces a dated JSON file (`fuel-YYYY-MM-DD.json`) in that folder, keeping
+  one file per day. The folder handle stays in this browser and the file is never uploaded.
+  If folder access is unavailable or needs a reconnect, **Export JSON** remains the manual
+  fallback. Coach-only fields (including custom-food tags and recipe confirmations) are omitted
+  from the portable JSON, so an imported recipe starts unconfirmed. Existing exports and local
+  diaries are unchanged.
+- **Equipment-aware strength logging.** Every library exercise now declares barbell,
+  dumbbell, cable, machine or bodyweight equipment. **Plates & warm-up** appears only for
+  barbell moves. Dumbbell fields are labelled **kg total** and use the total weight in your
+  hands, so volume and 1RM stay consistent with saved loads. Bodyweight fields use
+  **added kg**; cable and machine moves use the stack load. Custom moves hide the plate panel
+  until their name matches the library.
+- **Per-exercise history.** Tap a lift in Personal bests, or open **Lift history** in the
+  Strength card, to see its last 10 sessions. Each session shows the top set, the best
+  estimated 1RM and the exercise's volume, with a small trend line. A picker includes every
+  logged exercise, including bodyweight moves. Imported or sample sessions with a local
+  exercise id join the same lift by name. No new data is stored; the view uses saved sessions.
 
 ## 2.2.0 — 2026-12-10
 

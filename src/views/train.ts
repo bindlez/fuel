@@ -6,6 +6,7 @@ import {
   sessionVolume,
 } from '../data/exercises';
 import { lastRestSeconds, readRest, restClock, restRemaining, startRest, stopRest } from '../lib/rest';
+import { EXERCISE_HISTORY_LIMIT, exerciseHistoryKey } from '../lib/exercise-history';
 import { escapeHtml, kcal as fmtKcal, kg as fmtKg } from '../lib/format';
 import {
   addStrengthTemplate,
@@ -24,6 +25,7 @@ import {
 } from '../lib/store';
 import { confirmSheet, icon, must, openSheet, toast } from '../ui/dom';
 import { openActivitySheet } from '../ui/sheets/activity';
+import { openExerciseHistorySheet } from '../ui/sheets/exercise-history';
 import { openStrengthSheet } from '../ui/sheets/strength';
 
 function setLabel(count: number): string {
@@ -281,7 +283,14 @@ export function renderTrain(host: HTMLElement): void {
           : `<div class="empty empty--tight"><p class="empty__body">No strength sessions yet. Sets you log here count toward your daily training burn.</p></div>`
       }
       ${sessions.length > 5 ? `<button class="btn btn--ghost btn--block" type="button" data-toggle-sessions>${showAllSessions ? 'Show recent sessions' : `Show all ${sessions.length} sessions`}</button>` : ''}
-      <button class="btn btn--ghost btn--block" type="button" data-start-strength>${icon('plus', 16)} Log strength</button>
+      <div class="strength-actions">
+        ${
+          sessions.length
+            ? `<button class="btn btn--ghost" type="button" data-exercise-history aria-label="View exercise history">${icon('chart', 16)} Lift history</button>`
+            : ''
+        }
+        <button class="btn btn--ghost" type="button" data-start-strength>${icon('plus', 16)} Log strength</button>
+      </div>
     </section>
 
     ${
@@ -290,9 +299,10 @@ export function renderTrain(host: HTMLElement): void {
              <div class="card__head"><h2 class="card__title">${icon('bolt', 16)} Personal bests</h2><span class="card__meta">heaviest set</span></div>
              <ul class="bests">${bests
                .map(
-                 (best) => `<li class="best"><span class="best__name">${escapeHtml(best.name)}</span><span class="best__value">${fmtKg(best.weightKg)} <i>kg × ${best.reps}</i><small>est. 1RM ${fmtKg(epley1RM(best.weightKg, best.reps))} kg</small></span><span class="best__date">${escapeHtml(monthDay(best.date))}</span></li>`
+                 (best) => `<li><button class="best" type="button" data-exercise-history="${escapeHtml(exerciseHistoryKey({ id: best.exerciseId, name: best.name }))}" aria-label="View history for ${escapeHtml(best.name)}"><span class="best__name">${escapeHtml(best.name)}</span><span class="best__value">${fmtKg(best.weightKg)} <i>kg × ${best.reps}</i></span><span class="best__date">${escapeHtml(monthDay(best.date))}</span><span class="best__chevron">${icon('right', 12)}</span><span class="best__est">top-set est. 1RM ${fmtKg(epley1RM(best.weightKg, best.reps))} kg</span></button></li>`
                )
                .join('')}</ul>
+             <p class="fine fine--dim bests__hint">Tap a lift to see its last ${EXERCISE_HISTORY_LIMIT} sessions.</p>
            </section>`
         : ''
     }
@@ -325,6 +335,11 @@ export function renderTrain(host: HTMLElement): void {
 
   host.querySelectorAll<HTMLButtonElement>('[data-start-strength]').forEach((button) => {
     button.addEventListener('click', () => openStrengthSheet({ date: today }));
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-exercise-history]').forEach((button) => {
+    button.addEventListener('click', () =>
+      openExerciseHistorySheet(button.dataset.exerciseHistory || undefined)
+    );
   });
 
   const restClockNode = host.querySelector<HTMLElement>('#rest-clock');

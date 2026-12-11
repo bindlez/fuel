@@ -119,6 +119,79 @@ export async function load(): Promise<AppState | null> {
   return (fromIdb.savedAt ?? 0) >= (fromLs.savedAt ?? 0) ? fromIdb : fromLs;
 }
 
+/**
+ * Read one auxiliary value from the same key-value store. The diary state
+ * remains under `state`; small handles and preferences use their own keys.
+ */
+export async function readKv<T>(key: string): Promise<T | null> {
+  try {
+    const db = await openDb();
+    return await new Promise<T | null>((resolve, reject) => {
+      let settled = false;
+      let readTimer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (value: T | null): void => {
+        if (settled) return;
+        settled = true;
+        if (readTimer) clearTimeout(readTimer);
+        resolve(value);
+      };
+      const fail = (error: unknown): void => {
+        if (settled) return;
+        settled = true;
+        if (readTimer) clearTimeout(readTimer);
+        reject(error);
+      };
+      try {
+        const tx = db.transaction(STORE, 'readonly');
+        const request = tx.objectStore(STORE).get(key);
+        request.onsuccess = () => finish((request.result as T | undefined) ?? null);
+        request.onerror = () => fail(request.error ?? new Error('read failed'));
+        tx.onabort = () => fail(tx.error ?? new Error('read aborted'));
+        tx.onerror = () => fail(tx.error ?? new Error('read failed'));
+        readTimer = setTimeout(() => fail(new Error('read timed out')), 1_500);
+      } catch (error) {
+        fail(error);
+      }
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Store one auxiliary value in the same key-value store. */
+export async function writeKv(key: string, value: unknown): Promise<boolean> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('write failed'));
+      tx.onabort = () => reject(tx.error ?? new Error('write aborted'));
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Remove one auxiliary value. */
+export async function deleteKv(key: string): Promise<boolean> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('delete failed'));
+      tx.onabort = () => reject(tx.error ?? new Error('delete aborted'));
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Update only the synchronous mirror; never touch IndexedDB. */
 export function writeMirror(state: AppState): void {
   try {

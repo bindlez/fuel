@@ -274,7 +274,13 @@ starting points.
 
 ### Strength
 
-The strength builder has a 26-exercise library, sets, reps and load. A session records:
+The strength builder has a 26-exercise library, sets, reps and load. Every exercise carries
+its equipment. **Plates & warm-up** appears only for barbell exercises. Dumbbell loads are
+labelled **kg total** and use the total weight in your hands; two 20 kg dumbbells are 40 kg.
+Bodyweight exercises use **added kg**; leave 0 when you add no load. Cable and machine moves
+use the stack load and have no plate panel. Custom moves hide the plate panel.
+
+A session records:
 
 - exercise names,
 - each set's reps and kilograms,
@@ -284,8 +290,15 @@ The strength builder has a 26-exercise library, sets, reps and load. A session r
 
 **Repeat last workout** opens a new session on today's date with the same exercises and sets.
 **Rest** starts a countdown that survives tab changes and reloads; it can run without sound or
-vibration. Personal bests use the Epley estimate (`kg × (1 + reps/30)`), with a single rep
-returned as the weight itself.
+vibration. Personal bests use the Epley estimate (`kg × (1 + reps/30)`) from the top set, with
+a single rep returned as the weight itself. History uses the best estimate from any set in the
+session, so the two numbers can differ.
+
+To see one lift move, tap it in **Personal bests**, or tap **Lift history** in the Strength card
+and choose any logged exercise. The history shows the last 10 sessions. Each row has the top
+set (the heaviest completed set), the best estimated 1RM in that session, and the exercise's
+volume. The summary compares the oldest and newest weighted sessions in that window and draws
+a small trend line. Bodyweight moves appear too; they have no load estimate or volume.
 
 ### Editing and deleting
 
@@ -395,7 +408,12 @@ in kilograms and converted for display.
 ### Data safety
 
 - **Export JSON** — full backup, including foods, recipes, plates, plan, barcodes, settings and
-  logged history.
+  logged history. This is the manual fallback and works in every browser.
+- **Automatic backup** — choose a folder once. After a change, Fuel writes or replaces a dated
+  JSON file (`fuel-YYYY-MM-DD.json`) in that folder. It keeps one file per day and does not
+  upload the file. The folder handle stays in this browser. If the browser cannot write a
+  folder or access needs a reconnect, use **Export JSON**. The file is a full, readable JSON
+  copy; use a folder whose other software you trust.
 - **Export CSV** — one journal for food, weight, water, measurements, vitals, notes, strength,
   cardio and fasts. Useful for a spreadsheet or a clinician.
 - **Import backup** — replace or merge. Merge adds new records, keeps the newest copy of a
@@ -405,7 +423,8 @@ in kilograms and converted for display.
   deliberately specific about what is removed.
 
 The app reports how much storage it uses and asks the browser for persistent storage. That
-does not replace an export.
+does not replace a backup. Automatic folder backup is optional; the manual JSON export is
+the fallback when folder access is unavailable or stops working.
 
 ---
 
@@ -439,6 +458,11 @@ starts and crash recovery. The app makes no API calls for normal use. The only n
 requests are loading the app and, on first scanner use in a browser without a native detector,
 the bundled decoder chunk. Neither uploads camera frames or diary data.
 
+Automatic backup is a folder you choose in Settings. The browser keeps that folder handle in
+IndexedDB, and Fuel writes the same JSON backup shape there after a change. The file is
+written on this device only; it is not uploaded. A browser restart can ask you to reconnect
+the folder. If automatic backup is off or cannot write, **Export JSON** is the manual fallback.
+
 What is included in JSON:
 
 - entries, workouts, strength sessions, weights, water, fasts,
@@ -448,17 +472,20 @@ What is included in JSON:
 
 What is deliberately **not** included:
 
-- coach restrictions, local ingredient tags and the medical-caution flag,
+- coach restrictions, local ingredient tags, recipe coach confirmations and the
+  medical-caution flag,
 - weekly review decisions,
 - any data that is not part of the diary.
 
 The CSV journal also omits those coach fields. If you move a backup to another device, the
-diary follows; the coach rules are re-entered locally.
+diary follows; the coach rules are re-entered locally. An imported recipe starts unconfirmed
+until you check its ingredient list again.
 
 ### Clearing data
 
 Clearing site data or using **Erase entries** deletes the local diary. There is no server copy
-to restore. Export first if the data matters.
+to restore. Export first if the data matters. Files already written to an automatic backup
+folder stay there; clearing site data only removes this browser's copy and folder access.
 
 ---
 

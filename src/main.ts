@@ -201,6 +201,21 @@ function startUi(): void {
     if (document.visibilityState === 'hidden') flush();
   });
 
+  // Optional automatic folder backup. Load after the first screen so the
+  // startup bundle stays small; the module restores a stored folder itself.
+  window.setTimeout(() => {
+    void import('./lib/auto-backup')
+      .then(({ initAutoBackup, subscribeAutoBackup }) => {
+        // A successful background write is silent so it does not rebuild the
+        // current screen. The one visible exception is Today's backup nudge.
+        subscribeAutoBackup(() => {
+          if (document.querySelector('[data-nudge]')) void renderApp();
+        });
+        return initAutoBackup();
+      })
+      .catch(() => undefined);
+  }, 500);
+
   if (!getState().onboarded) openOnboarding();
 
   // Best effort: ask the browser not to evict the diary under storage pressure.

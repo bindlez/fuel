@@ -2,7 +2,7 @@
 
 import { todayKey } from './date';
 import { journalCsv } from './journal';
-import { getState, markExported, type Settings } from './store';
+import { getState, markExported, type AppState, type Settings } from './store';
 
 export function downloadText(content: string, type: string, name: string): void {
   const blob = new Blob([content], { type });
@@ -16,21 +16,39 @@ export function downloadText(content: string, type: string, name: string): void 
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-/** Full JSON backup. Records the export time in state so the nudge can clear. */
-export function exportJson(): void {
-  markExported();
-  const state = getState();
-  // Coach restrictions are device-local and may reveal health information.
-  // They are intentionally absent from a portable backup.
+/**
+ * The portable backup shape used by both the manual download and the
+ * automatic folder writer. Coach restrictions are device-local and may reveal
+ * health information, so they are deliberately absent.
+ */
+export function backupJson(state: AppState = getState(), exportedAt = new Date()): string {
   const backupSettings: Partial<Settings> = { ...state.settings };
   delete backupSettings.coach;
+  // Custom-food tags and recipe trust are local coach data. They may reveal
+  // diet or allergen information, so they stay out of every portable backup.
+  const customFoods = state.customFoods.map((food) => {
+    const next = { ...food };
+    delete next.restrictions;
+    return next;
+  });
+  const recipes = state.recipes.map((recipe) => {
+    const next = { ...recipe };
+    delete next.restrictionTrust;
+    return next;
+  });
   const payload = {
     app: 'fuel',
     version: 3,
-    exportedAt: new Date().toISOString(),
-    state: { ...state, settings: backupSettings },
+    exportedAt: exportedAt.toISOString(),
+    state: { ...state, customFoods, recipes, settings: backupSettings },
   };
-  downloadText(JSON.stringify(payload, null, 2), 'application/json', `fuel-${todayKey()}.json`);
+  return JSON.stringify(payload, null, 2);
+}
+
+/** Full JSON backup. Records the export time in state so the nudge can clear. */
+export function exportJson(): void {
+  markExported();
+  downloadText(backupJson(), 'application/json', `fuel-${todayKey()}.json`);
 }
 
 /** One flat CSV journal. Not counted as a full backup: it cannot be re-imported. */
