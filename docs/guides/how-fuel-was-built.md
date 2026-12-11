@@ -126,7 +126,7 @@ Search needed to feel instant on a phone. The solution is a prepared index with 
 pair buckets. A query scans the few dozen rows sharing its letter pairs instead of all 448
 foods. Thin buckets widen to a full scan. A zero-result query gets one bounded edit-distance
 pass and a small synonym map, so `chikn`, `yoghurt` and `coke` still resolve. On the starter
-table a query is about 0.010 ms; on a synthetic 10,000-food index it is about 0.14 ms.
+table a query is about 0.008 ms; on a synthetic 10,000-food index it is about 0.12 ms.
 
 ### Phase 4 — recipes, plates and planning
 
@@ -212,7 +212,7 @@ There is no component runtime to download and no hydration step.
 
 Today stays eager. Plan, Train, Progress, Settings and every sheet are dynamic imports,
 warmed on pointer/focus intent and cached after first use. This cut startup JavaScript from
-315 KB to 162 KB. The first screen also got 40% fewer raw bytes.
+315 KB to 165.3 KB. The first screen also got 37% fewer raw bytes.
 
 The split was not free: the total build grew slightly from chunk overhead, and the installed
 core did not halve. The README says that plainly because the honest result is more useful than
@@ -302,13 +302,13 @@ means it.
 
 ### What improved
 
-- Startup JavaScript: **315 KB → 162 KB** (92 KB → 52 KB gzip).
-- First-screen JS + CSS: **381 KB → 231 KB** (105 KB → 65 KB gzip).
-- Search: **0.010 ms** on 448 foods, **0.14 ms** on a synthetic 10,000-food index.
+- Startup JavaScript: **315 KB → 165.3 KB** (92 KB → 53.1 KB gzip).
+- First-screen JS + CSS: **381 KB → 239.3 KB** (105 KB → 66.8 KB gzip).
+- Search: **0.008 ms** on 448 foods, **0.12 ms** on a synthetic 10,000-food index.
 - Recipe nutrition: **0.0002 ms** for three ingredients.
-- Installed offline core: **467 KB**, including every core screen.
-- Whole production build: **959 KB**.
-- CSS: **69.1 KB** before compression, **12.9 KB** gzip.
+- Installed offline core: **496.8 KB** (23 files), including every core screen.
+- Whole production build: **988.5 KB**.
+- CSS: **74.0 KB** before compression, **13.7 KB** gzip.
 
 The barcode decoder is 454 KB (117 KB gzip) and stays out of the install until the first
 camera scan. That is why the installed core is smaller than the whole build, and why the

@@ -10,7 +10,7 @@ byte of your data on your own device. Installable from the browser on Android an
 <p align="center"><em>Today: one ring for the energy budget, macros below it, and up to three realistic food suggestions that fit what is left.</em></p>
 
 One build, one codebase: a PWA rather than two native binaries. That choice is what makes
-it possible to be roughly **333× smaller** than the apps it is competing with.
+it possible to be roughly **311× smaller** than MyFitnessPal's installed app.
 
 No account. No server. No analytics. No spinners. Your diary is local data, not a feed.
 
@@ -119,12 +119,13 @@ list is below; the [changelog](CHANGELOG.md) has the release notes.
 - **Edit saved training** — open a saved workout from Train and change its date, minutes,
   exercises, sets or order. The same id and place in the list stay, and the burn is recomputed
   only when the minutes change. Open a saved routine and change its exercises, order or target
-  sets; its id and last-used time stay. Empty edits and zero-rep sets are refused instead of
-  silently dropping data.
+  sets; its id and last-used time stay. An empty edit is refused; zero-rep sets are dropped
+  when valid sets remain.
 - **Plate maths and warm-ups** — barbell exercises have a panel that rounds a target down to
   plates you can load and shows the per-side stack, the shortfall when the rack cannot hit the
   number, and a 40/60/80% warm-up ramp at 5/3/1 reps. Dumbbell loads are labelled total kg;
-  bodyweight, cable, machine and custom moves hide the panel. Metric 20 kg, metric with
+  bodyweight, cable and machine moves hide the panel, and a custom move hides it until its
+  name matches the library. Metric 20 kg, metric with
   microplates and imperial 45 lb bars are built in; the session stays in kilograms.
 - **Routine check-in** — Progress shows each exercise in a saved routine with the final set
   from its latest session and the change in load and reps from the session before. Switch
@@ -250,7 +251,7 @@ and validate before writing.
 ### 5. Split the routes, then make the shell survive updates
 
 Today stayed eager; Plan, Train, Progress, Settings and every sheet became dynamic imports
-warmed on pointer/focus intent. The startup bundle fell from 315 KB to 162 KB. The service
+warmed on pointer/focus intent. The startup bundle fell from 315 KB to 165.3 KB. The service
 worker precaches the shell and every core route, but deliberately leaves the 454 KB barcode
 decoder out until the first camera scan. Updates were the hard part: a new worker must not
 strand an open tab that has not visited every route yet. The worker waits for the last Fuel
@@ -315,26 +316,26 @@ the measurements that disappointed me, and the parts that remain unverified.
 
 | Decision | Effect |
 | --- | --- |
-| No UI framework, no virtual DOM | 161.8 KB startup JS before compression (52.5 KB gzip) |
+| No UI framework, no virtual DOM | 165.3 KB startup JS before compression (53.1 KB gzip) |
 | Route and sheet splitting | Plan/Train/Progress/Settings and every sheet load on demand; Today stays eager |
 | No webfonts, no UI images, no icon font | first paint needs no extra requests |
 | In-memory state, write-behind IndexedDB | a log action never waits for disk |
 | Mirror first, IndexedDB second | a warm start paints without waiting for the database |
-| Two-letter bucketed search with a widening fallback | **0.010 ms** over 448 foods; **0.14 ms** over a synthetic 10,000-food index |
+| Two-letter bucketed search with a widening fallback | **0.008 ms** over 448 foods; **0.12 ms** over a synthetic 10,000-food index |
 | Derived recipe nutrition, cached per food set | 0.0002 ms for a three-ingredient recipe |
 | Canvas charts at device pixel ratio | no chart library, redraw only on resize |
-| Hand-written CSS, one file | 69.1 KB before compression (12.9 KB gzip) |
+| Hand-written CSS, one file | 74.0 KB before compression (13.7 KB gzip) |
 | Lazy 1D barcode decoder | 454 KB / 117 KB gzip, fetched only without BarcodeDetector, on the first scanner use |
 | Static build + service worker | instant launch and offline use after the first visit |
 
 Measured on the development machine with `npm run bench` (Bun 1.4, Windows):
 
 ```
-Starter index (448 foods)            0.010 ms median · 0.013 ms p95
-Synthetic index (10,000 foods)       0.14 ms per query
+Starter index (448 foods)            0.008 ms median · 0.012 ms p95
+Synthetic index (10,000 foods)       0.12 ms per query
 Recipe nutrition (3 ingredients)     0.0002 ms
 Target calculation (Mifflin–St Jeor) 0.0001 ms
-Portion scaling                      0.0001 ms
+Portion scaling                      0.0000 ms
 ```
 
 The index buckets every two-letter pair in a word, so a query scans a few dozen rows instead
@@ -342,7 +343,7 @@ of all of them, and mid-word matches (`ana` → banana) do not disappear as the 
 Thin buckets still widen to one full scan, which covers fuzzy abbreviations (`chkbrst`), and
 a query that finds nothing gets one extra bounded pass at one edit per term plus a small
 synonym map. The common path never runs that pass. On the 10,000-food index a query takes
-**0.14 ms**; at 448 foods it is 0.010 ms.
+**0.12 ms**; at 448 foods it is 0.008 ms.
 
 ### First render
 
@@ -351,12 +352,12 @@ Production build, this machine, measured with the Performance API on a benchmark
 
 | Measure | Before the split | After the split |
 | --- | --- | --- |
-| Startup JavaScript | 315 KB · 92 KB gzip | **162 KB · 52 KB gzip** |
-| First-screen JS + CSS | 381 KB · 105 KB gzip | **231 KB · 65 KB gzip** |
-| Installed offline core | 446 KB | **467 KB** |
-| Entire production build | 900 KB | 959 KB |
+| Startup JavaScript | 315 KB · 92 KB gzip | **165.3 KB · 53.1 KB gzip** |
+| First-screen JS + CSS | 381 KB · 105 KB gzip | **239.3 KB · 66.8 KB gzip** |
+| Installed offline core | 446 KB | **496.8 KB** |
+| Entire production build | 900 KB | 988.5 KB |
 
-The startup bundle is **1.95× smaller** and the first screen needs 40% fewer raw bytes. A
+The startup bundle is **1.91× smaller** and the first screen needs 37% fewer raw bytes. A
 clean mirror skips the migration pass on a warm launch; an older mirror migrates and
 upgrades itself once, then takes the fast path on the next launch.
 Launch time was **not** a reliable win on this machine: warm `fuel-ready` samples ranged from
@@ -364,10 +365,10 @@ about 22 to 75 ms before and after, because browser and service-worker startup i
 fixed share and only about 18 ms is app work (evaluate the bundle, read the mirror, hydrate,
 build the screen). This is a byte and parse reduction, not a measured 2.5× launch speedup.
 
-Nor did the split halve installed bytes: the core was 446 KB before and is 467 KB now,
+Nor did the split halve installed bytes: the core was 446 KB before and is 496.8 KB now,
 because every lazy screen is still cached once it has been visited. The win is startup parse
 and first paint, not total install. The 454 KB barcode decoder remains outside the install,
-so the offline core is 49% of the build. Memory did not halve either: on the
+so the offline core is 50% of the build. Memory did not halve either: on the
 4,380-entry benchmark the JS heap stayed in the same 4–8 MB range before and after, with the
 entries dominating. These are spot measurements on this machine, not a promised range. The
 repeat launch never waits for the database: the mirror is read synchronously and IndexedDB
@@ -383,13 +384,13 @@ Store listings and install analyzers, December 2026:
 | MyFitnessPal, installed (Bitrise Size Analyzer) | 307.6 MB |
 | Cronometer, iOS App Store listing | 164.9 MB |
 | Cronometer, Android listing | 96 MB |
-| **Fuel, entire production build** | **959 KB** (startup 162 KB + CSS 69 KB + lazy screens 197 KB + icons 59 KB + lazy scanner 454 KB + shell 13 KB + other 5 KB) |
+| **Fuel, entire production build** | **988.5 KB** (startup 165.3 KB + CSS 74.0 KB + lazy screens 218.5 KB + icons 59.1 KB + lazy scanner 454.4 KB + shell 3.5 KB + other 13.7 KB) |
 
 The whole app — HTML, CSS, JS, five icons, manifest and service worker — is smaller than a
-single screenshot from either rival. The **installed offline core is 467 KB, 49% of the
+single screenshot from either rival. The **installed offline core is 496.8 KB, 50% of the
 build**: every screen works offline once the cache has installed, while the 454 KB barcode
 decoder is left out until the first camera scan. Against MyFitnessPal's installed size the
-whole build is roughly **321×** less storage; the compressed first load is about **65 KB**, plus **117 KB** only on the first
+whole build is roughly **311×** less storage; the compressed first load is about **67 KB**, plus **117 KB** only on the first
 camera scan in a browser without BarcodeDetector.
 
 That is a real difference in kind, not a benchmark trick: there is no framework runtime, no
@@ -407,7 +408,7 @@ optional scanner decoder.
   and IndexedDB replaces it only if it holds a newer snapshot.
 - **Route and sheet splitting**: Today is the only eager view. Plan, Train, Progress,
   Settings and every sheet are dynamic imports, warmed on pointer/focus intent and cached
-  after first use. The startup bundle drops from 315 KB to 162 KB.
+  after first use. The startup bundle drops from 315 KB to 165 KB.
 - **Service worker**: a navigation goes to the network first and falls back to the cached
   shell, so a returning visitor can never be pinned to chunk names a later deploy no longer
   serves. A new build installs its own cache and waits for open pages to close before taking
@@ -499,14 +500,20 @@ src/ui/dom.ts              icons, toasts, modal sheet, confirm dialog
 src/lib/store.ts           state, selectors, mutations, derived recipes, coach persistence, demo content
 src/lib/db.ts              IndexedDB + localStorage persistence, sync mirror read, persistence request
 src/lib/backup.ts          backup-age rule for the reminder (pure)
+src/lib/barcode.ts         barcode checksum, link and scan helpers (pure)
+src/lib/checkin.ts         routine check-in rows and change labels (pure)
+src/lib/import-csv.ts      tracker CSV parsing and row validation (pure)
 src/lib/insights.ts        eight local insight rules over logged data (pure)
+src/lib/journal.ts         CSV journal rows and formula neutralisation (pure)
 src/lib/rest.ts            rest countdown persisted across tabs (pure clock maths)
 src/lib/exercise-history.ts per-lift rows, top set, estimate and trend (pure)
 src/lib/theme.ts           system/dark/light appearance preference
+src/lib/version.ts         user-visible release version, asserted against package.json
 src/lib/export.ts          JSON/CSV download and the backup timestamp
 src/lib/auto-backup.ts     optional folder backup, handle persistence and dated writes
 src/lib/backup-import.ts   bounded, testable backup file parsing
 src/lib/nutrition.ts       BMR/TDEE, macro targets, MET burn (pure)
+src/lib/plates.ts          plate rounding and warm-up ramp maths (pure)
 src/lib/recipes.ts         ingredient maths, per-serving Food derivation (pure)
 src/lib/coach/restrictions.ts restriction registry resolution, recipes/plates, fail-closed filters (pure)
 src/lib/coach/safety.ts    age, medical, BMI, floor and loss-rate safety gate (pure)
@@ -520,6 +527,7 @@ src/lib/format.ts          number/unit formatting
 src/lib/perf.ts            real latency samples for the diagnostics panel
 src/lib/install.ts         install prompt capture and standalone detection
 src/lib/trend.ts           pure weight-trend maths with a two-weigh-in rule
+src/lib/volume.ts          muscle mapping and weekly set totals (pure)
 src/data/foods.ts          448-item curated food database, per 100 g, with household portions
 src/data/foodRestrictions.ts curated tags and the single/composite coverage gate
 src/data/activities.ts     MET table
@@ -529,6 +537,15 @@ scripts/sw-version.mjs     build-derived service-worker cache name
 scripts/make-icons.mjs     dependency-free PNG icon generator
 tests/core.test.ts         dates, targets, units, trends, recipes, snapshots, import safety, search
 tests/complete.test.ts     v2 migration, water, fasting, notes, vitals, copy, plans, strength, custom foods, maintenance
+tests/built-output.test.ts built shell, lazy routes, scanner exclusion and the payload guard
+tests/checkin.test.ts      routine check-in latest/previous sets, matching and empty rows
+tests/import-csv.test.ts   tracker CSV delimiters, dates, units, rejected rows and re-import
+tests/plates.test.ts       plate rounding, shortfall and warm-up ramps in three racks
+tests/routines.test.ts     routine save, copy independence, rename, recency, delete and merge
+tests/scan.test.ts         barcode validation, scanner fallback and media mocks
+tests/service-worker.test.ts built shell, cache version and the offline list
+tests/shipped.test.ts      shipped source and version consistency
+tests/volume.test.ts       muscle mapping, weekly set windows and volume bands
 tests/insights.test.ts     insight rules, their numbers and their sample guards
 tests/coach.test.ts        coverage gate, fail-closed resolution, recipes/plates, safety and What fits
 tests/coach-phase-two.test.ts weekly one-change review, decisions and the legacy recipe rebuild

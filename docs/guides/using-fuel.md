@@ -278,7 +278,8 @@ The strength builder has a 26-exercise library, sets, reps and load. Every exerc
 its equipment. **Plates & warm-up** appears only for barbell exercises. Dumbbell loads are
 labelled **kg total** and use the total weight in your hands; two 20 kg dumbbells are 40 kg.
 Bodyweight exercises use **added kg**; leave 0 when you add no load. Cable and machine moves
-use the stack load and have no plate panel. Custom moves hide the plate panel.
+use the stack load and have no plate panel. A custom move hides the plate panel until its
+name matches a library exercise.
 
 A session records:
 

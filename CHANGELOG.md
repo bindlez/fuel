@@ -9,7 +9,7 @@ This changelog starts at 2.1.1; earlier tags are available in git history.
 
 A training-control and data-safety release. The stored data shape does not change; existing
 exports and local diaries remain compatible. The exercise library now records equipment,
-which changes the strength form and volume maths but not the saved session records.
+which changes the strength form and load labels but not the saved session records.
 
 ### Added
 
