@@ -190,7 +190,10 @@ export function renderTrain(host: HTMLElement): void {
                  <span class="card__kicker">Next session</span>
                  <h2 class="repeat-line__name">${escapeHtml(last.name)}</h2>
                  <p class="fine">${setLabel(sessionSets(last))} · ${fmtKcal(sessionVolume(last))} kg volume · ${exerciseLabel(last.exercises.length)}</p>
-                 <button class="linkbtn" type="button" data-save-routine="${escapeHtml(last.id)}" aria-label="Save ${escapeHtml(last.name)} as a routine">Save as routine</button>
+                 <div class="row row--wrap">
+                   <button class="linkbtn" type="button" data-save-routine="${escapeHtml(last.id)}" aria-label="Save ${escapeHtml(last.name)} as a routine">Save as routine</button>
+                   <button class="linkbtn" type="button" data-edit-session="${escapeHtml(last.id)}" aria-label="Edit ${escapeHtml(last.name)}">Edit</button>
+                 </div>
                </div>
                <button class="btn btn--ghost" type="button" data-repeat>${icon('copy', 16)} Repeat</button>
              </div>
@@ -217,7 +220,10 @@ export function renderTrain(host: HTMLElement): void {
                              <span class="session__date">${routine.at ? escapeHtml(dayLabel(toKey(new Date(routine.at)))) : 'not used yet'}</span>
                            </div>
                            <p class="session__stats">${exerciseLabel(routine.exercises.length)} · ${setLabel(templateSets(routine.exercises))}</p>
-                           <button class="linkbtn" type="button" data-rename-routine="${escapeHtml(routine.id)}" aria-label="Rename ${escapeHtml(routine.name)}">Rename</button>
+                           <div class="row row--wrap">
+                             <button class="linkbtn" type="button" data-edit-routine="${escapeHtml(routine.id)}" aria-label="Edit ${escapeHtml(routine.name)}">Edit</button>
+                             <button class="linkbtn" type="button" data-rename-routine="${escapeHtml(routine.id)}" aria-label="Rename ${escapeHtml(routine.name)}">Rename</button>
+                           </div>
                          </div>
                          <button class="btn btn--ghost btn--sm" type="button" data-start-routine="${escapeHtml(routine.id)}" aria-label="Start ${escapeHtml(routine.name)}">Start</button>
                          <button class="iconbtn iconbtn--danger iconbtn--sm" type="button" data-del-routine="${escapeHtml(routine.id)}" aria-label="Delete ${escapeHtml(routine.name)}">${icon('trash', 15)}</button>
@@ -267,6 +273,7 @@ export function renderTrain(host: HTMLElement): void {
                     <p class="session__stats">${setLabel(sessionSets(session))} · ${fmtKcal(sessionVolume(session))} kg · ${session.minutes} min · ${fmtKcal(session.kcal)} kcal</p>
                     <button class="linkbtn" type="button" data-save-routine="${escapeHtml(session.id)}" aria-label="Save ${escapeHtml(session.name)} as a routine">Save as routine</button>
                   </div>
+                  <button class="iconbtn iconbtn--sm" type="button" data-edit-session="${escapeHtml(session.id)}" aria-label="Edit ${escapeHtml(session.name)}">${icon('edit', 15)}</button>
                   <button class="iconbtn iconbtn--danger iconbtn--sm" type="button" data-del-session="${escapeHtml(session.id)}" aria-label="Delete ${escapeHtml(session.name)}">${icon('trash', 15)}</button>
                 </li>`
               )
@@ -376,6 +383,12 @@ export function renderTrain(host: HTMLElement): void {
       openStrengthSheet({ date: today, template: routine });
     });
   });
+  host.querySelectorAll<HTMLButtonElement>('[data-edit-routine]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const routine = strengthTemplateById(button.dataset.editRoutine ?? '');
+      if (routine) openStrengthSheet({ editRoutine: routine });
+    });
+  });
   host.querySelectorAll<HTMLButtonElement>('[data-rename-routine]').forEach((button) => {
     button.addEventListener('click', () => {
       const routine = strengthTemplateById(button.dataset.renameRoutine ?? '');
@@ -431,6 +444,12 @@ export function renderTrain(host: HTMLElement): void {
           toast('Restored');
         },
       });
+    });
+  });
+  host.querySelectorAll<HTMLButtonElement>('[data-edit-session]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const session = sessions.find((item) => item.id === button.dataset.editSession);
+      if (session) openStrengthSheet({ edit: session });
     });
   });
   host.querySelectorAll<HTMLButtonElement>('[data-del-session]').forEach((button) => {

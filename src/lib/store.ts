@@ -1413,19 +1413,24 @@ export function lastStrengthSession(): StrengthSession | undefined {
   return strengthSorted()[0];
 }
 
-export function addStrengthSession(input: {
-  date: string;
-  name: string;
-  minutes: number;
-  exercises: StrengthExercise[];
-}): StrengthSession | null {
-  const exercises = input.exercises
+/** Trim names and drop sets with no reps; add and edit share this rule. */
+function cleanStrengthExercises(raw: StrengthExercise[]): StrengthExercise[] {
+  return raw
     .map((exercise) => ({
       ...exercise,
       name: exercise.name.trim(),
       sets: exercise.sets.filter((set) => set.reps > 0 && set.kg >= 0),
     }))
     .filter((exercise) => exercise.name && exercise.sets.length);
+}
+
+export function addStrengthSession(input: {
+  date: string;
+  name: string;
+  minutes: number;
+  exercises: StrengthExercise[];
+}): StrengthSession | null {
+  const exercises = cleanStrengthExercises(input.exercises);
   if (!exercises.length) return null;
   const minutes = Math.max(1, Math.min(600, Math.round(input.minutes)));
   const session: StrengthSession = {
@@ -1438,6 +1443,38 @@ export function addStrengthSession(input: {
     at: Date.now(),
   };
   state.strength.push(session);
+  commit();
+  return session;
+}
+
+/**
+ * Replace a saved session in place. Its id and saved order are kept, so an
+ * edit does not become a second workout. The burn is re-priced only when the
+ * minutes change, because the old burn belonged to the old duration.
+ */
+export function updateStrengthSession(
+  id: string,
+  input: {
+    date: string;
+    name: string;
+    minutes: number;
+    exercises: StrengthExercise[];
+  }
+): StrengthSession | null {
+  const session = state.strength.find((item) => item.id === id);
+  if (!session) return null;
+  const exercises = cleanStrengthExercises(input.exercises);
+  if (!exercises.length) return null;
+  const minutes = Math.max(1, Math.min(600, Math.round(input.minutes)));
+  session.date = input.date;
+  session.name = input.name.trim() || 'Workout';
+  // Keep the captured burn when only sets or notes change. Re-price it only
+  // when the duration changes, because that is what the burn was based on.
+  if (minutes !== session.minutes) {
+    session.kcal = exerciseBurn(3.5, state.settings.profile.weightKg, minutes);
+  }
+  session.minutes = minutes;
+  session.exercises = exercises;
   commit();
   return session;
 }
@@ -1497,6 +1534,24 @@ export function renameStrengthTemplate(id: string, name: string): boolean {
   template.name = value;
   commit();
   return true;
+}
+
+/**
+ * Replace a routine's name, exercises, order and target sets in place.
+ * The id and creation time stay; editing does not count as using the routine.
+ */
+export function updateStrengthTemplate(
+  id: string,
+  input: { name: string; exercises: StrengthExercise[] }
+): StrengthTemplate | null {
+  const template = strengthTemplateById(id);
+  if (!template) return null;
+  const exercises = sanitizeTemplateExercises(input.exercises);
+  if (!exercises.length) return null;
+  template.name = input.name.trim().slice(0, 80) || 'My routine';
+  template.exercises = exercises;
+  commit();
+  return template;
 }
 
 /** Mark a routine as just used so it moves to the top of the list. */

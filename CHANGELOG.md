@@ -5,6 +5,15 @@ cache name is derived from the build, so every deploy gets its own cache without
 
 This changelog starts at 2.1.1; earlier tags are available in git history.
 
+## Unreleased
+
+### Added
+
+- **Edit saved training.** Open a saved workout from Train to change its date, minutes,
+  exercises, sets or order. The edit replaces that workout and keeps its id and saved order;
+  its burn changes only when the minutes change. Open a routine to change its exercises,
+  order and target sets; its id and last-used time stay the same.
+
 ## 2.2.0 — 2026-12-10
 
 A training-depth and portability release. The data model adds saved routines; existing

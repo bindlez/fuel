@@ -14,6 +14,8 @@ import {
   addStrengthSession,
   getState,
   touchStrengthTemplate,
+  updateStrengthSession,
+  updateStrengthTemplate,
   type StrengthExercise,
   type StrengthSession,
   type StrengthTemplate,
@@ -43,12 +45,20 @@ export function openStrengthSheet(options?: {
   date?: string;
   from?: StrengthSession;
   template?: StrengthTemplate;
+  /** Edit a saved session in place. */
+  edit?: StrengthSession;
+  /** Edit a routine's exercises, order and targets in place. */
+  editRoutine?: StrengthTemplate;
 }): void {
   const initial = options?.from;
   const routine = options?.template;
-  // A repeat or a routine is a fresh session today, not an edit of either seed.
-  let date = options?.date ?? todayKey();
-  const seed = initial ?? routine;
+  const editingSession = options?.edit;
+  const editingRoutine = options?.editRoutine;
+  const editing = Boolean(editingSession || editingRoutine);
+  // A repeat, a routine start and an edit all seed from a saved list. Only an
+  // edit writes back to that saved record.
+  let date = editingSession?.date ?? options?.date ?? todayKey();
+  const seed = editingSession ?? editingRoutine ?? initial ?? routine;
   const exercises: StrengthExercise[] = seed
     ? seed.exercises.map((exercise) => ({
         id: exercise.id,
@@ -56,12 +66,27 @@ export function openStrengthSheet(options?: {
         sets: exercise.sets.map((set) => ({ ...set })),
       }))
     : [];
-  let name = initial
-    ? `${initial.name} copy`.slice(0, 80)
-    : routine
-      ? routine.name
-      : 'Strength session';
-  let minutes = initial?.minutes ?? 45;
+  let name = editingSession
+    ? editingSession.name
+    : editingRoutine
+      ? editingRoutine.name
+      : initial
+        ? `${initial.name} copy`.slice(0, 80)
+        : routine
+          ? routine.name
+          : 'Strength session';
+  let minutes = editingSession?.minutes ?? initial?.minutes ?? 45;
+  const sheetTitle = editingSession
+    ? 'Edit workout'
+    : editingRoutine
+      ? 'Edit routine'
+      : initial
+        ? 'Repeat workout'
+        : routine
+          ? 'Start routine'
+          : 'Log strength';
+  const sheetSubtitle = editingRoutine ? 'Exercises, order and target loads' : 'sets, reps and load';
+  const saveLabel = editingSession ? 'Save changes' : editingRoutine ? 'Save routine' : 'Save workout';
   let dirty = false;
   // Plate panel: one open at a time, target kept in display units per exercise.
   let plateOpen = -1;
@@ -117,14 +142,14 @@ export function openStrengthSheet(options?: {
   }
 
   const { panel, close } = openSheet({
-    label: 'Log strength workout',
+    label: editingSession ? 'Edit strength workout' : editingRoutine ? 'Edit routine' : 'Log strength workout',
     className: 'sheet--strength',
     beforeClose: () => {
       if (!dirty) return true;
       return confirmSheet({
-        title: 'Discard this workout?',
-        body: 'Sets you have entered will be lost.',
-        confirm: 'Discard workout',
+        title: editing ? 'Discard these changes?' : 'Discard this workout?',
+        body: editing ? 'The saved version stays as it was.' : 'Sets you have entered will be lost.',
+        confirm: editing ? 'Discard changes' : 'Discard workout',
         danger: true,
       });
     },
@@ -132,18 +157,33 @@ export function openStrengthSheet(options?: {
   panel.innerHTML = `
     <header class="sheet__head">
       <div class="sheet__headtext">
-        <h2 class="sheet__title">${initial ? 'Repeat workout' : routine ? 'Start routine' : 'Log strength'}</h2>
-        <p class="sheet__sub"><span id="session-day">${dayLabel(date)}</span> · sets, reps and load</p>
+        <h2 class="sheet__title">${sheetTitle}</h2>
+        <p class="sheet__sub">${
+          editingRoutine
+            ? sheetSubtitle
+            : `<span id="session-day">${dayLabel(date)}</span> · ${sheetSubtitle}`
+        }</p>
       </div>
       <button class="iconbtn" type="button" data-close aria-label="Close">${icon('close')}</button>
     </header>
     <div class="sheet__body">
       <form id="strength-form" novalidate>
         <div class="pf__grid pf__grid--tight">
-          <label class="field field--wide"><span class="field__label">Session name</span><input class="field__input field__input--text" id="session-name" type="text" maxlength="60" value="${escapeHtml(name)}" /></label>
-          <label class="field"><span class="field__label">Date</span><input class="field__input" id="session-date" type="date" value="${date}" max="${todayKey()}" /></label>
-          <label class="field"><span class="field__label">Minutes</span><input class="field__input" id="session-minutes" type="number" inputmode="numeric" min="1" max="600" step="1" value="${minutes}" /></label>
+          <label class="field field--wide"><span class="field__label">${editingRoutine ? 'Routine name' : 'Session name'}</span><input class="field__input field__input--text" id="session-name" type="text" maxlength="60" value="${escapeHtml(name)}" /></label>
+          ${
+            editingRoutine
+              ? ''
+              : `<label class="field"><span class="field__label">Date</span><input class="field__input" id="session-date" type="date" value="${date}" max="${todayKey()}" /></label>
+                 <label class="field"><span class="field__label">Minutes</span><input class="field__input" id="session-minutes" type="number" inputmode="numeric" min="1" max="600" step="1" value="${minutes}" /></label>`
+          }
         </div>
+        ${
+          editingRoutine
+            ? `<p class="fine fine--dim">Starting this routine copies these targets into a new workout. Workouts already logged keep their own numbers.</p>`
+            : editingSession
+              ? `<p class="fine fine--dim">This replaces the saved workout. Its training burn follows the minutes.</p>`
+              : ''
+        }
 
         <p class="section-label">Exercises</p>
         <div id="exercise-list" class="strength-list"></div>
@@ -157,15 +197,15 @@ export function openStrengthSheet(options?: {
       </form>
     </div>
     <footer class="sheet__foot">
-      <button class="btn btn--primary btn--block" type="button" id="save-session">Save workout</button>
+      <button class="btn btn--primary btn--block" type="button" id="save-session">${saveLabel}</button>
     </footer>`;
 
   const form = must<HTMLFormElement>(panel, '#strength-form');
   const list = must<HTMLElement>(panel, '#exercise-list');
   const select = must<HTMLSelectElement>(panel, '#exercise-select');
   const nameInput = must<HTMLInputElement>(panel, '#session-name');
-  const dateInput = must<HTMLInputElement>(panel, '#session-date');
-  const minutesInput = must<HTMLInputElement>(panel, '#session-minutes');
+  const dateInput = editingRoutine ? null : must<HTMLInputElement>(panel, '#session-date');
+  const minutesInput = editingRoutine ? null : must<HTMLInputElement>(panel, '#session-minutes');
 
   function paintList(): void {
     if (!exercises.length) {
@@ -181,18 +221,30 @@ export function openStrengthSheet(options?: {
               <h3 class="strength-block__title">${escapeHtml(exercise.name)}</h3>
               <span class="strength-block__meta">${exercise.sets.length} ${exercise.sets.length === 1 ? 'set' : 'sets'}</span>
             </div>
-            <button class="iconbtn iconbtn--danger iconbtn--sm" type="button" data-remove-ex="${exerciseIndex}" aria-label="Remove ${escapeHtml(exercise.name)}">${icon('trash', 15)}</button>
+            <div class="strength-block__actions">
+              ${
+                editing
+                  ? `<button class="iconbtn iconbtn--sm" type="button" data-move-ex="${exerciseIndex}" data-dir="-1" ${exerciseIndex === 0 ? 'disabled' : ''} aria-label="Move ${escapeHtml(exercise.name)} up" title="Move up">${icon('up', 14)}</button>
+                     <button class="iconbtn iconbtn--sm" type="button" data-move-ex="${exerciseIndex}" data-dir="1" ${exerciseIndex === exercises.length - 1 ? 'disabled' : ''} aria-label="Move ${escapeHtml(exercise.name)} down" title="Move down">${icon('down', 14)}</button>`
+                  : ''
+              }
+              <button class="iconbtn iconbtn--danger iconbtn--sm" type="button" data-remove-ex="${exerciseIndex}" aria-label="Remove ${escapeHtml(exercise.name)}">${icon('trash', 15)}</button>
+            </div>
           </div>
-          <div class="strength-sets">
-            <div class="strength-sets__labels"><span>Set</span><span>kg</span><span>reps</span><span></span><span></span></div>
+          <div class="strength-sets ${editingRoutine ? 'strength-sets--targets' : ''}">
+            <div class="strength-sets__labels"><span>Set</span><span>${editingRoutine ? 'Target kg' : 'kg'}</span><span>${editingRoutine ? 'Target reps' : 'reps'}</span>${editingRoutine ? '' : '<span></span>'}<span></span></div>
             ${exercise.sets
               .map(
                 (set, setIndex) => `
                 <div class="strength-set">
                   <span class="strength-set__n">${setIndex + 1}</span>
-                  <input class="strength-set__input" type="number" inputmode="decimal" min="0" max="1000" step="0.5" value="${set.kg}" data-ex="${exerciseIndex}" data-set="${setIndex}" data-field="kg" aria-label="${escapeHtml(exercise.name)} set ${setIndex + 1} kilograms" />
-                  <input class="strength-set__input" type="number" inputmode="numeric" min="0" max="1000" step="1" value="${set.reps}" data-ex="${exerciseIndex}" data-set="${setIndex}" data-field="reps" aria-label="${escapeHtml(exercise.name)} set ${setIndex + 1} reps" />
-                  <button class="iconbtn iconbtn--sm" type="button" data-rest-set="${exerciseIndex}:${setIndex}" aria-label="Start rest after ${escapeHtml(exercise.name)} set ${setIndex + 1}" title="Start rest">${icon('timer', 14)}</button>
+                  <input class="strength-set__input" type="number" inputmode="decimal" min="0" max="1000" step="0.5" value="${set.kg}" data-ex="${exerciseIndex}" data-set="${setIndex}" data-field="kg" aria-label="${escapeHtml(exercise.name)} set ${setIndex + 1} ${editingRoutine ? 'target ' : ''}kilograms" />
+                  <input class="strength-set__input" type="number" inputmode="numeric" min="0" max="1000" step="1" value="${set.reps}" data-ex="${exerciseIndex}" data-set="${setIndex}" data-field="reps" aria-label="${escapeHtml(exercise.name)} set ${setIndex + 1} ${editingRoutine ? 'target ' : ''}reps" />
+                  ${
+                    editingRoutine
+                      ? ''
+                      : `<button class="iconbtn iconbtn--sm" type="button" data-rest-set="${exerciseIndex}:${setIndex}" aria-label="Start rest after ${escapeHtml(exercise.name)} set ${setIndex + 1}" title="Start rest">${icon('timer', 14)}</button>`
+                  }
                   <button class="iconbtn iconbtn--sm" type="button" data-remove-set="${exerciseIndex}:${setIndex}" aria-label="Remove set ${setIndex + 1}">${icon('minus', 14)}</button>
                 </div>`
               )
@@ -251,6 +303,25 @@ export function openStrengthSheet(options?: {
       const seconds = lastRestSeconds();
       startRest(seconds, `${exercise.name} · set ${setIndex + 1}`);
       toast(`Rest started · ${seconds}s after ${exercise.name}`);
+      return;
+    }
+    const moveEx = target.closest<HTMLButtonElement>('[data-move-ex]');
+    if (moveEx) {
+      const from = Number(moveEx.dataset.moveEx);
+      const dir = Number(moveEx.dataset.dir);
+      const to = from + dir;
+      const moved = exercises[from];
+      if (!moved || to < 0 || to >= exercises.length) return;
+      exercises.splice(from, 1);
+      exercises.splice(to, 0, moved);
+      // Indices shifted, so a panel target would point at the wrong exercise.
+      plateOpen = -1;
+      plateTargets.clear();
+      dirty = true;
+      paintList();
+      // The moved button can be disabled at an end, so focus the enabled one.
+      const focusDir = to === 0 ? 1 : to === exercises.length - 1 ? -1 : dir;
+      panel.querySelector<HTMLButtonElement>(`[data-move-ex="${to}"][data-dir="${focusDir}"]`)?.focus();
       return;
     }
     const removeEx = target.closest<HTMLButtonElement>('[data-remove-ex]');
@@ -321,15 +392,15 @@ export function openStrengthSheet(options?: {
     name = nameInput.value.slice(0, 80);
     dirty = true;
   });
-  dateInput.addEventListener('change', () => {
-    if (!dateInput.value) return;
+  dateInput?.addEventListener('change', () => {
+    if (!dateInput?.value) return;
     date = dateInput.value;
     dirty = true;
     const day = panel.querySelector<HTMLElement>('#session-day');
     if (day) day.textContent = dayLabel(date);
   });
-  minutesInput.addEventListener('input', () => {
-    const value = Number(minutesInput.value);
+  minutesInput?.addEventListener('input', () => {
+    const value = Number(minutesInput?.value);
     if (Number.isFinite(value) && value > 0) {
       minutes = value;
       dirty = true;
@@ -337,17 +408,40 @@ export function openStrengthSheet(options?: {
   });
 
   panel.querySelector('#save-session')?.addEventListener('click', () => {
-    const cleaned = exercises
-      .map((exercise) => ({
-        ...exercise,
-        sets: exercise.sets.filter((set) => set.reps > 0),
-      }))
-      .filter((exercise) => exercise.sets.length);
-    if (!cleaned.length) {
-      toast('Add at least one set with reps');
+    if (!exercises.length) {
+      toast(editingRoutine ? 'Add at least one exercise with a set' : 'Add at least one set with reps');
       return;
     }
-    const saved = addStrengthSession({ date, name, minutes, exercises: cleaned });
+    if (exercises.some((exercise) => exercise.sets.some((set) => !Number.isFinite(set.reps) || set.reps <= 0))) {
+      toast('Give every set at least one rep, or remove the set');
+      return;
+    }
+    if (editingRoutine && !name.trim()) {
+      toast('Give the routine a name');
+      nameInput.focus();
+      return;
+    }
+    if (editingSession) {
+      const saved = updateStrengthSession(editingSession.id, { date, name, minutes, exercises });
+      if (!saved) {
+        toast('Could not update this workout');
+        return;
+      }
+      toast(`${saved.name} updated · ${saved.exercises.length} ${saved.exercises.length === 1 ? 'exercise' : 'exercises'}`);
+      close();
+      return;
+    }
+    if (editingRoutine) {
+      const saved = updateStrengthTemplate(editingRoutine.id, { name, exercises });
+      if (!saved) {
+        toast('Could not update this routine');
+        return;
+      }
+      toast(`Routine updated · ${saved.name}`);
+      close();
+      return;
+    }
+    const saved = addStrengthSession({ date, name, minutes, exercises });
     if (!saved) {
       toast('Add at least one set with reps');
       return;
@@ -359,6 +453,6 @@ export function openStrengthSheet(options?: {
 
   form.addEventListener('submit', (event) => event.preventDefault());
   paintList();
-  // A routine start focuses the first set, not the name it inherited.
-  if (!initial && !routine) nameInput.select();
+  // A new log focuses the name; an edit or a start keeps the existing values.
+  if (!initial && !routine && !editing) nameInput.select();
 }

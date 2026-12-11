@@ -292,6 +292,9 @@ returned as the weight itself.
 Open a saved session from Train to edit or delete it. Deleting a strength session removes its
 training burn from the relevant day; food entries are not affected.
 
+To edit a routine, open it from Train. You can change its exercises, order and target sets.
+The routine keeps its id and last-used time.
+
 ---
 
 ## Progress

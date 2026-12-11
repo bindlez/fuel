@@ -5,6 +5,8 @@ const PATHS = {
   minus: '<path d="M5 12h14"/>',
   left: '<path d="M15 18l-6-6 6-6"/>',
   right: '<path d="M9 6l6 6-6 6"/>',
+  up: '<path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/>',
+  down: '<path d="M12 5v14M5.5 12.5L12 19l6.5-6.5"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4.2-4.2"/>',
   trash: '<path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 12.5h9l1-12.5"/>',

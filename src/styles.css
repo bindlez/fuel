@@ -3367,6 +3367,18 @@ ul {
   color: var(--dim);
 }
 
+.strength-block__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.strength-block__actions .iconbtn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
 .strength-sets {
   display: grid;
   gap: 4px;
